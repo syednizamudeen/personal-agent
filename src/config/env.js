@@ -1,4 +1,5 @@
-require('dotenv').config();
+// quiet: dotenv >= 17 otherwise prints an "injected env" line on every load.
+require('dotenv').config({ quiet: true });
 
 const required = ['DATABASE_URL', 'REDIS_URL', 'OLLAMA_BASE_URL', 'SESSION_SECRET', 'APP_BASE_URL'];
 

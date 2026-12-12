@@ -239,16 +239,41 @@ session state is not documented upstream.
 ## Dependency upgrade plan (December 2026)
 
 Researched against this codebase and done one phase at a time, each separately
-testable. **Phase 1 (Baileys 7) is done** — see the Baileys section above.
-Still to do, in order:
+testable.
 
-2. **Low-risk bundle** — pino 10, dotenv 18, jest 30, supertest 7.3, React 19.3,
-   TanStack Query, Tailwind 4.3.5, `@vitejs/plugin-react` 6.3, oxlint, TypeScript 7
-   (native Go `tsc`; no stable JS API, but nothing in `web/` needs one). Only code
-   edit: `require('dotenv').config({ quiet: true })` — dotenv ≥17 logs an
-   "injected env" line on every `config()` call (stderr since 18). Keep
-   `@types/node` at `^24` to match the `node:24-slim` runtime, not 26. Baileys
-   pins `pino ^9`, so a nested pino 9 copy is expected and harmless.
+**Release cooldown for every upgrade.** Install with `npm install --before=<date ~7
+days ago>` and pick explicit versions published before that date, so both the
+package and any transitive deps it re-resolves have had a week on the registry.
+npm provenance is *not* sufficient on its own: the May 2026 TanStack compromise
+published 84 malicious versions through TanStack's real OIDC trusted publisher.
+After installing, diff both lockfiles against `HEAD` for entries not resolved
+from `registry.npmjs.org`, dependencies pointing at `github:`/git URLs (the May
+worm's fingerprint) and newly appearing `hasInstallScript`, and run
+`npm audit signatures`. Skip the cooldown only for a security fix.
+
+**Done:**
+
+1. **Baileys 7** — see the Baileys section above.
+2. **Low-risk bundle** — pino 10.4, dotenv 18.0, jest 30.5, supertest 7.3,
+   React/React DOM 19.3.1, TanStack Query 5.108.4, Tailwind 4.3.5,
+   `@vitejs/plugin-react` 6.3.1, oxlint 1.96, autoprefixer 10.7, postcss 8.5.34,
+   TypeScript 7.0.2 (native Go `tsc`; no stable JS API, but nothing in `web/`
+   needs one; the lockfile carries the `@typescript/typescript-linux-*` binaries
+   Docker needs). Cooldown cutoff 2026-12-05, which held back TanStack Query
+   5.108.7, postcss 8.5.35, oxlint 1.97 and `@types/node` 24.19.5. Only code
+   edit: `require('dotenv').config({ quiet: true })` in `src/config/env.js` —
+   dotenv ≥17 prints an "injected env" line on every `config()` call (stderr
+   since 18); `tests/config/env.test.js` guards it. `@types/node` stays on
+   `^24` to match the `node:24-slim` runtime, not 26. Baileys pins `pino ^9`, so
+   a nested pino 9 copy is expected and harmless. jest 30 still carries 18
+   moderate dev-only audit findings (`glob`/`minimatch` inside its reporters —
+   the same count jest 29 had); none ship in the production image. jest 30 also
+   adds `@parcel/watcher` (via `jest-haste-map`), whose install script only
+   compiles from source when no prebuilt binary matches. The three oxlint
+   warnings in `web/src/lib/authContext.tsx` predate this bump.
+
+**Still to do, in order:**
+
 3. **Express 5** — the only breaking change hitting this code: `req.body` is
    `undefined` (not `{}`) when no body parser ran, so `const { x } = req.body` in
    ~8 controllers turns a body-less POST into a 500. Guard with `req.body ?? {}`.
