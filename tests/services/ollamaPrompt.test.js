@@ -52,4 +52,30 @@ describe('buildSystemPrompt', () => {
   it('always includes the JSON schema the parser depends on', () => {
     expect(buildSystemPrompt({}, null)).toContain('"suggestedReply"');
   });
+
+  // Regression: a persona written for sales ("confirm a date and location of the expected
+  // demo") was applied to every reply, so "assalamu alaikum" got a demo proposal back, and
+  // "Hi, can we do the demo next week?" was answered with a yes. With "greetings only" on,
+  // only greetings are sent, so the reply must be a greeting and nothing more.
+  describe('with greetings only on', () => {
+    const SALES_TENANT = { ...TENANT, greetingsOnly: true, personaInstructions: 'Confirm a date for the demo.' };
+
+    it('limits the reply to a greeting back, overriding the persona', () => {
+      const prompt = buildSystemPrompt(SALES_TENANT, 'Sarah');
+      expect(prompt).toMatch(/short, warm greeting back and nothing else/);
+      expect(prompt).toMatch(/even if the instructions above ask for them/);
+      expect(prompt.indexOf('greeting back and nothing else')).toBeGreaterThan(
+        prompt.indexOf('Confirm a date for the demo.'),
+      );
+    });
+
+    it('thanks people who wish the owner well instead of wishing them back', () => {
+      expect(buildSystemPrompt(SALES_TENANT, 'Sarah')).toMatch(/wish the owner well .* thank them/);
+    });
+  });
+
+  it('adds no greeting-only limit when greetings only is off', () => {
+    const prompt = buildSystemPrompt({ ...TENANT, greetingsOnly: false }, 'Sarah');
+    expect(prompt).not.toMatch(/greeting back and nothing else/);
+  });
 });

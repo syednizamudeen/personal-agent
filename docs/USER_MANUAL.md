@@ -1,6 +1,6 @@
 # WhatsApp Assistant — User Manual
 
-Version 1.2 · 12 December 2026 · For business owners and platform administrators. No technical knowledge needed.
+Version 1.3 · 12 December 2026 · For business owners and platform administrators. No technical knowledge needed.
 
 ## Contents
 
@@ -188,7 +188,7 @@ On a tenant's page, the **Assistant persona** section controls how the assistant
 | **Assistant name** | The name the assistant uses for itself | Without one, it may answer "what's your name?" with the AI's technical name. Always fill this in |
 | **Replying on behalf of** | The person it speaks for | Usually the owner's first name |
 | **About you / your business** | One or two sentences of background | e.g. "Runs a BBQ catering business in Singapore." |
-| **Extra instructions** | Any house rules | e.g. "Always confirm the event date before quoting." |
+| **Extra instructions** | Any house rules | e.g. "Always confirm the event date before quoting." These apply to every reply. While **Only auto-reply to greetings and well-wishes** is ticked, the assistant just greets back (or says thank you for a wish), whatever the instructions say |
 | **Direct messages (1-to-1 chats)** | Untick to stop replying to personal chats entirely | |
 | **Group chats** | **Never reply in groups**, **Only when someone @-mentions me**, or **Reply to every group message** | **Never** is recommended. "Every group message" is very noisy |
 | **Only auto-reply to greetings and well-wishes** | When ticked, everything except greetings is left for the owner | On by default. Untick only when the owner is happy with the assistant's answers |
@@ -275,4 +275,4 @@ Any automated replies carry some risk of WhatsApp restricting a number. The assi
 
 ## About this manual
 
-This manual describes the screens as they are in version 1.2. It is kept up to date with the product: whenever a screen, button or setting changes, the manual changes with it. Maintainers: edit `docs/USER_MANUAL.md` and run `npm run docs` to regenerate this Word file. Never edit the Word file directly.
+This manual describes the screens as they are in version 1.3. It is kept up to date with the product: whenever a screen, button or setting changes, the manual changes with it. Maintainers: edit `docs/USER_MANUAL.md` and run `npm run docs` to regenerate this Word file. Never edit the Word file directly.

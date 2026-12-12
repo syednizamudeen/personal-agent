@@ -1,6 +1,6 @@
 # WhatsApp Assistant — Product Requirements Document
 
-Version 1.3 · 12 December 2026 · Status: living document. It describes what is built today and what comes next.
+Version 1.4 · 12 December 2026 · Status: living document. It describes what is built today and what comes next.
 
 > **How this document is maintained:** `docs/PRD.md` is the source; `docs/PRD.docx` is generated from it with `npm run docs`. Every change that adds, removes or changes product behaviour updates this document in the same change:
 >
@@ -96,7 +96,7 @@ Status key: **Done**, shipped and tested · **Partial**, shipped with a known ga
 | FR-10 | WhatsApp Status posts and newsletters are never answered or sent to the AI | Done |
 | FR-11 | Per-tenant switch for replying to direct chats | Done |
 | FR-12 | Per-tenant group mode: never, only when @-mentioned (or replied to), or always. Default: never | Done |
-| FR-13 | "Greetings only" mode, on by default: only greetings and well-wishes are auto-answered | Done |
+| FR-13 | "Greetings only" mode, on by default: only greetings and well-wishes are auto-answered, and the answer is a greeting back (or a thank-you for a wish) and nothing more, whatever the persona's extra instructions say | Done |
 | FR-14 | Rate limit: at most one auto-reply per contact per configurable window, in minutes. Default 1440 | Done |
 | FR-15 | Burst limit: maximum auto-replies per contact per rolling hour, which stops auto-responder loops | Done |
 | FR-16 | Contact rules: BLOCK always wins; ALLOW applies under an allow-list policy | Done |
@@ -224,3 +224,4 @@ Ordered by priority. The working checklist is the **To-do list** in `README.md`.
 | 1.1 | 2026-12-12 | Decision: stay on Baileys, using a spare number, rather than move to the official WhatsApp API now; official API added to the roadmap as P3 |
 | 1.2 | 2026-12-12 | Default AI model is now the smaller `gemma3:1b` (fits a Raspberry Pi). It cannot read photos, so captionless photos are flagged for review (FR-19a) |
 | 1.3 | 2026-12-12 | Default AI model set to `qwen3.5:4b` after comparing six small models on the same 13 messages: right on every reply/skip decision and the only one to answer Tamil in Tamil (`gemma3:1b` never auto-replied). FR-19a still applies to anyone who picks a text-only model |
+| 1.4 | 2026-12-12 | FR-13 tightened: in greetings-only mode the reply is a greeting back only. A sales-style persona had turned greetings into demo pitches and said yes to a demo request |

@@ -451,6 +451,15 @@ name", it will happily reply "I'm Gemma, a large language model"). Set:
 The prompt also instructs it never to disclose that it is an AI, and passes
 the sender's WhatsApp display name so replies can address people by name.
 
+**Extra instructions apply to every reply.** A sales or order instruction
+("confirm the demo date", "always get items to deliver") once turned a plain
+"assalamu alaikum" into a pitch, and a "Hi, can we do the demo next week?" into
+an unapproved yes. So while **Only auto-reply to greetings** is on, the prompt
+ends with a built-in rule: answer a greeting with a greeting back (or a thank-you
+for a wish) and nothing else, whatever the extra instructions say. Write extra
+instructions for the day you turn greetings-only off, and test them first with
+`POST /api/v1/dev/test-message`.
+
 **What gets a reply**, in the order the checks run:
 
 | Gate | Control | Default |
@@ -618,11 +627,10 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
 
 ### Before going live
 
-- [ ] Full `docker compose up -d --build` and a live WhatsApp session on the
-      upgraded stack (Express 5, BullMQ 6, ioredis 6, Prisma 7). Unit tests and
-      the real Postgres/Redis smoke tests pass, but the images themselves have
-      not been built since the upgrades (the Docker VM disk was full,
-      2026-12-12).
+- [ ] A live WhatsApp session on the upgraded stack (Express 5, BullMQ 6,
+      ioredis 6, Prisma 7, Node 26). The full stack was built from scratch and
+      run on a laptop on 2026-12-12 (health, migrations, web caching headers,
+      replies through the dev test endpoint), but without WhatsApp connected.
 - [ ] Rate limiting on the two login endpoints (listed above) — the one
       feature gap that matters most once the portal is on the public internet.
 - [ ] Raspberry Pi go-live: the runner, repo settings and the Pi's `.env`

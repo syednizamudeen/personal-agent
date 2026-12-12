@@ -44,6 +44,13 @@ function buildSystemPrompt(tenant = {}, senderName) {
       : 'You do not know the sender\'s name, so do not guess or invent one.',
     'Match the language and register of the incoming message (English, Singlish, Tamil, Malay, or Chinese).',
   ];
+  // Only greetings are sent in this mode, so a persona written for sales or orders must
+  // not turn a "salam" into a pitch. Kept last so it overrides the persona above.
+  if (tenant.greetingsOnly) {
+    rules.push(
+      'Greetings and wishes are the only messages answered automatically. Reply to them with a short, warm greeting back and nothing else: no questions, offers, plans or follow-ups, even if the instructions above ask for them. If they wish the owner well (a birthday, a festival), thank them.',
+    );
+  }
 
   return [
     ...identity,
