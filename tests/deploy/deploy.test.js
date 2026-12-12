@@ -119,4 +119,28 @@ describe('deploy.sh', () => {
 
     expect(r.calls).toContain('http://127.0.0.1:3005/health');
   });
+
+  it('writes the Tailscale auth key when one is set, without printing it', () => {
+    const r = run(t, { ...REQUIRED, TS_AUTHKEY: 'tskey-auth-test-111' });
+
+    expect(r.status).toBe(0);
+    expect(readEnv(t)).toContain("TS_AUTHKEY='tskey-auth-test-111'");
+    expect(r.output).not.toContain('tskey-auth-test-111');
+  });
+});
+
+// A setting deploy.sh knows but the workflow never passes is silently missing on the Pi.
+describe('ci-cd.yml deploy step', () => {
+  it('passes every setting deploy.sh writes to .env', () => {
+    const script = fs.readFileSync(SCRIPT, 'utf8');
+    const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/ci-cd.yml'), 'utf8');
+    const keys = [...script.matchAll(/^(?:REQUIRED|OPTIONAL)_KEYS=\(([^)]*)\)/gm)]
+      .flatMap((m) => m[1].split(/\s+/))
+      .filter(Boolean);
+
+    expect(keys).toContain('TS_AUTHKEY');
+    for (const key of keys) {
+      expect(workflow).toMatch(new RegExp(`^\\s+${key}: \\$\\{\\{ (secrets|vars)\\.${key} \\}\\}$`, 'm'));
+    }
+  });
 });

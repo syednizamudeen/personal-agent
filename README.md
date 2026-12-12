@@ -859,7 +859,9 @@ directory as `docker-compose.override.yml` on every deploy. It:
   `WEB_PORT`, default 8090 because 8080 is often taken on a home server);
 - caps Ollama at 4.5 GB of memory and 3 of the 4 CPU cores, one request at a
   time, with the model kept loaded for 24 h, so the Pi's other services are
-  never starved.
+  never starved;
+- adds a `tailscale` container: the portal's own machine on your tailnet
+  (see "Reaching the portal" below).
 
 **The Pi's settings live in GitHub**, in the repo's **Environment** called
 `production` (**Settings → Environments**). Every deploy writes them to `.env`
@@ -871,7 +873,8 @@ branch or pull request can ever receive these values.
 | Name | Kind | Pi value |
 |---|---|---|
 | `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `SESSION_SECRET` | secret | fresh values: `openssl rand -hex 32 \| pbcopy` on a Mac, then paste |
-| `APP_BASE_URL` | secret | `https://<pi-hostname>.<tailnet>.ts.net` |
+| `APP_BASE_URL` | secret | `https://personal-agent.<tailnet>.ts.net` |
+| `TS_AUTHKEY` | secret | a Tailscale auth key, for the first login only (see below) |
 | `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | secret | only if email is used |
 | `OLLAMA_MODEL` | variable | `qwen3.5:4b` (fall back to `gemma3:4b` if memory is short) |
 | `MESSAGE_WORKER_CONCURRENCY` | variable | `1` — the Pi runs one AI request at a time anyway |
@@ -888,17 +891,27 @@ without them. A value can't contain a `'` or a line break. **Changing
 `POSTGRES_PASSWORD` later** does nothing to an existing database on its own;
 see "Security notes".
 
-**Reaching the portal (Tailscale only, for now).** In the Tailscale admin
-console, turn on MagicDNS and HTTPS certificates. Then, on the Pi:
+**Reaching the portal (Tailscale only, for now).** The Pi override adds a
+`tailscale` container that joins your tailnet as its own machine,
+`personal-agent`, serves HTTPS and passes requests to the portal
+(`deploy/rpi/tailscale-serve.json`). It runs in userspace mode inside this
+project's Docker network, so it never clashes with a Tailscale already
+running on the Pi, and needs no extra privileges. Once:
 
-```bash
-tailscale serve --bg http://127.0.0.1:8090
-```
+1. In the Tailscale admin console, turn on MagicDNS and **HTTPS
+   Certificates** (**DNS** page).
+2. **Settings → Keys → Generate auth key**: not reusable, not ephemeral. Add
+   it to the `production` environment as the secret `TS_AUTHKEY`, and set
+   `APP_BASE_URL` to `https://personal-agent.<tailnet>.ts.net`.
+3. Deploy. The machine appears in the admin console; open its menu and choose
+   **Disable key expiry**, or it drops off the tailnet after 180 days.
 
-If Tailscale runs in a container, prefix it with `docker exec <container>`. The
-portal is then at `https://<pi-hostname>.<tailnet>.ts.net/portal/login`, for
-tailnet devices only. WhatsApp itself needs no inbound access. Publishing it
-later (e.g. a Cloudflare Tunnel) needs the "Before going live" items first.
+The login is kept in the `tailscale_data` volume, so the key is used once
+(`TS_AUTH_ONCE`); later deploys don't need it, and a used key does no harm.
+The portal is then at `https://personal-agent.<tailnet>.ts.net/portal/login`,
+for tailnet devices only. WhatsApp itself needs no inbound access. Publishing
+it later on your own domain (e.g. a Cloudflare Tunnel to `127.0.0.1:8090`,
+then a new `APP_BASE_URL`) needs the "Before going live" items first.
 
 **Uptime monitoring.** Create an Uptime Kuma **Push** monitor and add a crontab
 line for the deploy user that pings it only while the app is healthy:

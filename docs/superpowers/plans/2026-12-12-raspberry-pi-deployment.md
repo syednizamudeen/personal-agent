@@ -11,7 +11,7 @@
   - a message whose AI call fails every retry is still logged for review.
 - **CI/CD:** a GitHub-hosted job runs the tests, then a deploy job on a **self-hosted runner on the Pi** builds and restarts the stack there.
 - **Pi override:** a Pi-only Compose override keeps every port on `127.0.0.1`, takes its port numbers from `.env`, and caps the AI's RAM and CPU so the services already on the Pi are never starved.
-- **Access:** the portal is reached through the Pi's existing Tailscale (`tailscale serve`).
+- **Access:** the portal is reached through its own Tailscale container (`personal-agent` on the tailnet), added by the Pi override. Changed 2026-12-13: the Pi's existing Tailscale belongs to another Compose project, and the owner chose not to change it.
 
 **Tech Stack:** Node 26, Express 5, BullMQ 6, Prisma 7, Docker Compose 5.8 on Debian 13 arm64, Ollama 0.40.22, GitHub Actions (hosted + self-hosted runner), Tailscale, Uptime Kuma.
 
@@ -284,12 +284,13 @@ Operational. Every step that changes the laptop, the Pi or GitHub is announced a
 - [ ] **Step 6b: Link the spare number (owner).** The spare number needs WhatsApp (regular or Business app) on a phone that stays switched on and online: WhatsApp logs out linked devices when the phone has been offline for about 14 days. In the portal, **New session**, then scan the QR from the spare number's phone (Linked devices → Link a device).
 
   Check: the session shows **Connected**, and the phone lists a linked device named after the tenant.
-- [ ] **Step 7: Portal over HTTPS.**
-  1. The owner enables MagicDNS and HTTPS certificates in the Tailscale admin console.
-  2. Run `docker exec tailscale tailscale serve --bg http://127.0.0.1:<WEB_PORT>` (the container name is from the survey; confirm it first).
-  3. Log in from a tailnet device at `https://<pi-hostname>.<tailnet>.ts.net/portal/login`.
+- [ ] **Step 7: Portal over HTTPS (own Tailscale container).**
+  1. Done 2026-12-13: the owner enabled MagicDNS and HTTPS certificates. The Pi's existing Tailscale turned out to be another project's container (host network); the owner chose a separate `tailscale` service in the Pi override instead of changing it.
+  2. The owner generates an auth key (not reusable, not ephemeral), adds the secret `TS_AUTHKEY`, and sets `APP_BASE_URL` to `https://personal-agent.<tailnet>.ts.net`; then pushes, which deploys.
+  3. The owner disables key expiry on the new `personal-agent` machine.
+  4. Log in from a tailnet device at `https://personal-agent.<tailnet>.ts.net/portal/login`.
 
-  Check: the login lands on the dashboard, and a password-reset link uses the same address. If the login bounces back: check the forwarded protocol header through serve. The fallback is binding to the tailnet IP with `SESSION_COOKIE_SECURE=false`, recorded in the README with placeholders.
+  Check: the login response sets a `Secure` session cookie and lands on the dashboard; a password-reset link uses the same address. If the login bounces back, check `X-Forwarded-Proto` reaches the app through serve and nginx.
 - [ ] **Step 8: Monitoring and reboot test.**
   1. The owner creates an Uptime Kuma **Push** monitor; Claude adds a `github-runner` crontab line pinging it after a successful `/health`.
   2. With the owner's go-ahead, `sudo reboot`.

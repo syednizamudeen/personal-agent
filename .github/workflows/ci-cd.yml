@@ -45,6 +45,8 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          # Only needed for the Pi's Tailscale container's first login; harmless afterwards.
+          TS_AUTHKEY: ${{ secrets.TS_AUTHKEY }}
           OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
           MESSAGE_WORKER_CONCURRENCY: ${{ vars.MESSAGE_WORKER_CONCURRENCY }}
           OLLAMA_TIMEOUT_MS: ${{ vars.OLLAMA_TIMEOUT_MS }}

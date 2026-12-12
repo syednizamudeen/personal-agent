@@ -403,7 +403,18 @@ web on `WEB_PORT` (default 8090 — 8080 is taken on the owner's Pi), and Ollama
 capped at `mem_limit: 4608m` / `cpus: 3` with `OLLAMA_NUM_PARALLEL=1`,
 `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE=24h` because the Pi also runs
 DNS and home automation — an uncapped model can starve or OOM-kill them. Port
-numbers come from the `production` GitHub Environment (written to the Pi's `.env`) so a clash never needs a repo change. The repo
+numbers come from the `production` GitHub Environment (written to the Pi's `.env`) so a clash never needs a repo change. The
+override also adds a `tailscale` service (`tailscale/tailscale:v1.106.4`, pinned):
+the portal's own tailnet machine `personal-agent`, serving HTTPS and proxying to
+`web:80` per `deploy/rpi/tailscale-serve.json`. It runs with `TS_USERSPACE=true`
+on the project network, deliberately not `network_mode: host` — the owner's Pi
+already runs another Tailscale on the host network (another Compose project's), and
+two kernel-mode tailscaleds would fight over `tailscale0`; changing that one was
+rejected because it belongs to another project. `TS_AUTHKEY` (optional secret)
+is only for the first login; state lives in the `tailscale_data` volume and
+`TS_AUTH_ONCE=true` stops a used one-off key from being retried. Tailscale's
+proxy sends `X-Forwarded-Proto: https`, which `web/nginx.conf` passes through,
+so the `Secure` session cookie works. The repo
 is public: never commit the Pi's address, username, hostname or tailnet name
 (use `<pi-hostname>`, `<tailnet>` placeholders).
 

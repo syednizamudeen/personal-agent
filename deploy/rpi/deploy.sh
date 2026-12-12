@@ -37,7 +37,7 @@ cd "$DEPLOY_DIR"
 #    Unset optional settings are left out so docker-compose.yml's defaults apply.
 REQUIRED_KEYS=(POSTGRES_PASSWORD REDIS_PASSWORD SESSION_SECRET APP_BASE_URL)
 OPTIONAL_KEYS=(OLLAMA_MODEL MESSAGE_WORKER_CONCURRENCY OLLAMA_TIMEOUT_MS WEB_PORT APP_PORT
-  SESSION_COOKIE_SECURE SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS EMAIL_FROM)
+  SESSION_COOKIE_SECURE SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS EMAIL_FROM TS_AUTHKEY)
 for key in "${REQUIRED_KEYS[@]}"; do
   if [ -z "${!key:-}" ]; then
     echo "error: $key is not set. Add it to the GitHub Environment \"production\"." >&2
