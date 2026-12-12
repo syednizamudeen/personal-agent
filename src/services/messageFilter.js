@@ -49,10 +49,23 @@ function checkJid(jid, { groupReplyMode = 'NEVER', replyToDirect = true, mention
   return replyToDirect ? null : SkipReason.DIRECT_DISABLED;
 }
 
-async function checkContactPolicy(tenantId, jid, contactPolicy) {
-  const filter = await prisma.contactFilter.findFirst({ where: { tenantId, jid } });
-  if (filter?.type === 'BLOCK') return SkipReason.BLOCKED_CONTACT;
-  if (contactPolicy === 'ALLOWLIST' && filter?.type !== 'ALLOW') return SkipReason.NOT_ALLOWLISTED;
+// Baileys 7 can address one direct-chat contact by phone-number JID or by an unrelated
+// @lid JID (passing the other as msg.key.remoteJidAlt when known). Every per-contact
+// gate therefore takes the contact's known JIDs and matches any of them; otherwise an
+// identity switch resets rate/burst history and slips past a BLOCK saved by number.
+function toJidList(jids) {
+  return (Array.isArray(jids) ? jids : [jids]).filter(Boolean);
+}
+
+function anyJidMatches(jids) {
+  const list = toJidList(jids);
+  return [{ remoteJid: { in: list } }, { remoteJidAlt: { in: list } }];
+}
+
+async function checkContactPolicy(tenantId, jids, contactPolicy) {
+  const filters = await prisma.contactFilter.findMany({ where: { tenantId, jid: { in: toJidList(jids) } } });
+  if (filters.some((f) => f.type === 'BLOCK')) return SkipReason.BLOCKED_CONTACT;
+  if (contactPolicy === 'ALLOWLIST' && !filters.some((f) => f.type === 'ALLOW')) return SkipReason.NOT_ALLOWLISTED;
   return null;
 }
 
@@ -63,19 +76,19 @@ async function checkContactPolicy(tenantId, jid, contactPolicy) {
  * once the window expires. Observed live: two tenants messaging each other
  * indefinitely, one exchange per expired window.
  */
-async function checkBurstLimit(tenantId, remoteJid, limit) {
+async function checkBurstLimit(tenantId, jids, limit) {
   if (!limit || limit <= 0) return null;
   const since = new Date(Date.now() - 60 * 60 * 1000);
   const recent = await prisma.messageLog.count({
-    where: { tenantId, remoteJid, status: 'AUTO_REPLIED', createdAt: { gte: since } },
+    where: { tenantId, status: 'AUTO_REPLIED', createdAt: { gte: since }, OR: anyJidMatches(jids) },
   });
   return recent >= limit ? SkipReason.BURST_LIMIT : null;
 }
 
-async function checkRateLimit(tenantId, remoteJid, rateLimitMinutes) {
+async function checkRateLimit(tenantId, jids, rateLimitMinutes) {
   const since = new Date(Date.now() - rateLimitMinutes * 60 * 1000);
   const recentReply = await prisma.messageLog.findFirst({
-    where: { tenantId, remoteJid, status: 'AUTO_REPLIED', createdAt: { gte: since } },
+    where: { tenantId, status: 'AUTO_REPLIED', createdAt: { gte: since }, OR: anyJidMatches(jids) },
   });
   return recentReply ? SkipReason.RATE_LIMITED : null;
 }
@@ -84,7 +97,7 @@ async function checkRateLimit(tenantId, remoteJid, rateLimitMinutes) {
  * Runs every pre-classification gate in cost order (cheapest first) and returns the
  * first reason to skip, or null to continue to the Level 2 engine.
  */
-async function shouldSkip(tenant, remoteJid, { mentionsMe = false } = {}) {
+async function shouldSkip(tenant, remoteJid, { mentionsMe = false, remoteJidAlt = null } = {}) {
   const structural = checkJid(remoteJid, {
     groupReplyMode: tenant.groupReplyMode,
     replyToDirect: tenant.replyToDirect,
@@ -92,13 +105,15 @@ async function shouldSkip(tenant, remoteJid, { mentionsMe = false } = {}) {
   });
   if (structural) return structural;
 
-  const contact = await checkContactPolicy(tenant.id, remoteJid, tenant.contactPolicy);
+  const jids = [remoteJid, remoteJidAlt];
+
+  const contact = await checkContactPolicy(tenant.id, jids, tenant.contactPolicy);
   if (contact) return contact;
 
-  const rate = await checkRateLimit(tenant.id, remoteJid, tenant.rateLimitMinutes);
+  const rate = await checkRateLimit(tenant.id, jids, tenant.rateLimitMinutes);
   if (rate) return rate;
 
-  return checkBurstLimit(tenant.id, remoteJid, tenant.autoReplyBurstLimit);
+  return checkBurstLimit(tenant.id, jids, tenant.autoReplyBurstLimit);
 }
 
 module.exports = {

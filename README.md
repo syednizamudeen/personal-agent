@@ -26,11 +26,19 @@ and Ollama-powered vision/text classification with humanized, anti-ban replies.
 
 ## Setup
 
-1. Copy env file:
+1. Copy env file and set the database passwords:
 
    ```bash
    cp .env.example .env
+   openssl rand -hex 32   # run twice: one for Postgres, one for Redis
    ```
+
+   Put the values in `.env` as `POSTGRES_PASSWORD` and `REDIS_PASSWORD`, and
+   repeat them literally inside `DATABASE_URL` / `REDIS_URL` (dotenv does not
+   expand `${VARS}`; those two URLs are what `npm run dev` uses).
+   `docker compose` refuses to start if either password is missing — there is
+   deliberately no `postgres`/`postgres` or password-less Redis fallback. Use
+   URL-safe values (hex is), since both are embedded in connection URLs.
 
 2. Start infra + app:
 
@@ -84,7 +92,7 @@ Instead, `docker-compose.yml` defines a one-shot `ollama-pull` service:
 
 ```yaml
 ollama-pull:
-  image: ollama/ollama:latest
+  image: ollama/ollama:0.40.22
   depends_on:
     ollama:
       condition: service_healthy
@@ -98,6 +106,11 @@ before it starts. The model lands in the `ollama_data` volume, so on every
 `docker compose up` after the first, the pull step just verifies the model is
 already present and exits in a couple of seconds — it does not re-download.
 To use a different model, set `OLLAMA_MODEL` in `.env` before running `up`.
+
+The Ollama image is pinned to an exact release (`0.40.22`), not `latest`, so a
+redeploy never silently changes the Ollama version. It appears twice in
+`docker-compose.yml` (`ollama` and `ollama-pull`) — upgrade both together,
+deliberately.
 
 ### ⚠️ Do NOT run these unless you intend to permanently delete all data
 
@@ -125,6 +138,50 @@ These volumes are Docker-managed storage (on Mac/Windows, inside Docker
 Desktop's VM) rather than a plain folder in your project — inspect them with
 `docker volume ls` / `docker volume inspect <name>` if you need to check they
 exist, but you generally won't need to touch them directly.
+
+### Backing up WhatsApp auth state
+
+Redis holds every tenant's WhatsApp credentials. Back it up before upgrading
+Baileys (rolling back after a major Baileys upgrade has rewritten session
+state is not documented upstream) or doing anything risky to the stack:
+
+```bash
+docker compose exec redis redis-cli SAVE && docker compose cp redis:/data/dump.rdb ~/personal-agent-redis-backup-$(date +%F).rdb
+```
+
+The file contains live WhatsApp credentials — keep it outside the repo.
+
+## Security notes
+
+- **Postgres, Redis and Ollama are bound to `127.0.0.1`** in
+  `docker-compose.yml`, so they are reachable from your machine (for
+  `npm run dev`, `psql`, `redis-cli`) but not from other devices on your
+  network. The app (`3000`) and web portal (`8080`) stay network-reachable.
+  Containers talk to each other over the internal Docker network either way.
+- **Both databases require passwords** (see Setup). Redis runs with
+  `--requirepass`; its healthcheck authenticates via `REDISCLI_AUTH`.
+- **Changing `POSTGRES_PASSWORD` on an existing install does nothing by
+  itself** — Postgres only reads it when the volume is first initialised. After
+  updating `.env`, also run once:
+
+  ```bash
+  docker compose up -d postgres
+  docker compose exec postgres sh -c 'psql -U postgres -c "ALTER USER postgres WITH PASSWORD '\''$POSTGRES_PASSWORD'\'';"'
+  docker compose up -d
+  ```
+
+  Redis needs no extra step: `--requirepass` applies on restart and the data
+  (including WhatsApp sessions) is kept.
+- **Builds install exactly the lockfile** (`npm ci` in both Dockerfiles), so a
+  rebuild cannot pick up a newly published — possibly compromised — version
+  within a `^` range. Change dependencies deliberately with `npm install` and
+  commit the updated `package-lock.json`.
+- **`npm audit` does not see every Baileys advisory.** Baileys publishes some
+  advisories only on its own repository
+  ([WhiskeySockets/Baileys security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories)),
+  which never reach the database `npm audit` reads. Check that page when
+  auditing. Only the official `@whiskeysockets/baileys` package is used here —
+  many trojanized forks exist on npm under similar names.
 
 ## Running tests
 
@@ -393,6 +450,15 @@ the sender's WhatsApp display name so replies can address people by name.
 Every skipped message still gets a `SKIPPED` `MessageLog` row, so you can see
 what was ignored and why in the message list.
 
+**A contact can have two WhatsApp IDs.** WhatsApp may address the same person
+by their phone number (`6591234567@s.whatsapp.net`) or by an unrelated
+`…@lid` ID. When it tells us both (`remoteJidAlt`, stored on each message log),
+contact filters, the rate limit and the loop guard match **either** ID — so a
+`BLOCK` saved by phone number still blocks them, and their reply history still
+counts. If WhatsApp sends only the `@lid` ID with no phone number attached, a
+filter saved by phone number cannot match that message; add the `@lid` ID as
+well (it is shown on the message log) if that matters for a contact.
+
 **Group chats** have three modes. `NEVER` (default) logs group messages without
 answering. `MENTIONED_ONLY` stays quiet unless someone @-mentions your number —
 or replies directly to one of your messages, which WhatsApp also treats as
@@ -450,6 +516,31 @@ SMTP_USER=""
 SMTP_PASS=""
 EMAIL_FROM="no-reply@yourdomain.com"
 ```
+
+## Roadmap / planned work
+
+Not built yet — tracked here so it's visible without digging through
+`CLAUDE.md`. Check items off as they land; see the "Phase 2 backlog" section
+of `CLAUDE.md` for full design detail on each.
+
+- [ ] Horizontal scaling: sticky per-tenant routing so `outgoing-replies-queue`
+      jobs always reach the app instance holding that tenant's live Baileys
+      socket (design sketched, not implemented)
+- [ ] Conversational replies (multi-turn chat with history) instead of
+      one-shot auto-replies
+- [ ] "Disconnected sessions" visibility panel for super-admins
+- [ ] Password reset invalidates other active sessions for that account
+- [ ] Audit logging for tenant-actor actions (portal-side mutations currently
+      write no audit rows)
+- [ ] Admin UI for cross-tenant messages/corrections and for managing
+      super-admin accounts (backend endpoints exist, no frontend yet)
+- [ ] `GET /admin/system/health` checks Postgres/Redis connectivity, not just
+      queue depth and Ollama reachability
+- [ ] Rate limiting on `/portal/login` and `/admin/login`
+- [ ] Minor: duplicate `loginEmail` on tenant update returns a clean 409
+      instead of a generic 500; `TenantDetail`'s suspend/reactivate mutation
+      invalidates the tenant-list query; both portals' `/me` check is
+      route-gated instead of firing unconditionally on every page load
 
 ## Postman collection
 

@@ -17,6 +17,16 @@ function getMessageQueue() {
 
 const redis = createRedisConnection();
 
+// Close codes where reconnecting cannot help (mirrors Baileys' own defaultReconnectPolicy;
+// loggedOut is handled separately because it also clears creds). connectionReplaced (440)
+// means another client took over these creds — e.g. a second app instance — and
+// reconnecting would just kick it off again, forever.
+const FATAL_CLOSE_CODES = new Set([
+  DisconnectReason.forbidden,
+  DisconnectReason.connectionReplaced,
+  DisconnectReason.multideviceMismatch,
+]);
+
 // tenantId -> active baileys socket, kept in-process on this worker.
 const activeSockets = new Map();
 
@@ -49,7 +59,6 @@ async function startSession(tenantId, sessionId) {
   const sock = makeWASocket({
     auth: state,
     logger: logger.child({ tenantId }),
-    printQRInTerminal: false,
     browser,
   });
 
@@ -112,6 +121,9 @@ async function startSession(tenantId, sessionId) {
           await notifyDisconnectIfNeeded(tenantId, sessionId);
         } else if (!isCurrent) {
           logger.warn({ tenantId, sessionId }, 'Superseded socket closed, not reconnecting');
+        } else if (FATAL_CLOSE_CODES.has(statusCode)) {
+          logger.warn({ tenantId, sessionId, statusCode }, 'WhatsApp session closed by a fatal code, not reconnecting');
+          await notifyDisconnectIfNeeded(tenantId, sessionId);
         } else if (count === 0) {
           logger.warn({ tenantId, sessionId }, 'Session record gone, not reconnecting');
         } else {
@@ -163,6 +175,10 @@ async function handleIncomingMessage(sock, tenantId, sessionId, msg) {
     tenantId,
     sessionId,
     remoteJid,
+    // The same contact's other JID (phone number vs @lid), when Baileys 7 knows it.
+    // The filters match either, so a contact's history and BLOCK/ALLOW entries survive
+    // WhatsApp switching which identity it addresses them by.
+    remoteJidAlt: msg.key.remoteJidAlt || null,
     // The sender's WhatsApp display name. Used to personalize replies; absent on
     // broadcasts and some group events, so every consumer must tolerate null.
     senderName: msg.pushName || null,

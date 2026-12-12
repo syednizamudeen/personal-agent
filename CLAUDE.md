@@ -35,13 +35,13 @@ This is a single Express process (`src/server.js`) that also boots two in-proces
 3. The `incoming-messages-queue` worker runs `src/services/level2Engine.js`: **Step A** checks the tenant's active `CorrectionRule` rows (`prisma.correctionRule.findMany`) for a regex/substring match — a match bypasses the LLM entirely (`source: 'RULE'`). **Step B**, only on no rule match, calls `src/services/ollamaClient.js` (`source: 'LLM'`), which POSTs to `${OLLAMA_BASE_URL}/api/generate` with `format: "json"` and a fixed system prompt, then parses the JSON response.
 4. `src/services/replyGenerator.js` (`resolveOutcome`) turns the Level 2 result into one of three `MessageLog.status` values (`AUTO_REPLIED`, `FLAGGED_FOR_REVIEW`, `SKIPPED`) using a confidence threshold (`CONFIDENCE_THRESHOLD = 0.6`) and the rule's `action` enum (`SKIP_REPLY` / `FORCE_GREETING` / `FORCE_CATEGORY`). Every inbound message gets a `MessageLog` row regardless of outcome — this is the audit trail the admin review flow reads from.
 5. Only `AUTO_REPLIED` outcomes enqueue a job on `outgoing-replies-queue` (`src/queues/replyQueue.js`). That worker looks up the tenant's live socket via `getSocket(tenantId)` from `baileysManager` (a job silently no-ops if the tenant has no active socket — e.g. after a restart before reconnect) and runs the fixed anti-ban sequence: mark-as-read → random 2-5s delay → `composing` presence → length-proportional typing delay (40-70ms/char + Gaussian jitter via Box-Muller) → send → `paused` presence.
-6. Pre-classification filtering happens in the `incoming-messages-queue` worker via `messageFilter.shouldSkip()`, before the Level 2 engine even runs. Per-contact rate limiting is one of its gates — it checks for any prior `AUTO_REPLIED` log for that `(tenantId, remoteJid)` within `Tenant.rateLimitMinutes` (renamed from `rateLimitHours` in migration `20260906050000_rate_limit_minutes`, which scaled existing values ×60; default `1440`). Minutes, not hours, so tenants can set sub-hour windows — a prerequisite for the conversational-reply work in the Phase 2 backlog.
+6. Pre-classification filtering happens in the `incoming-messages-queue` worker via `messageFilter.shouldSkip()`, before the Level 2 engine even runs. Per-contact rate limiting is one of its gates — it checks for any prior `AUTO_REPLIED` log for that contact — matching `remoteJid` or `remoteJidAlt`, see "Baileys 7" below — within `Tenant.rateLimitMinutes` (renamed from `rateLimitHours` in migration `20260906050000_rate_limit_minutes`, which scaled existing values ×60; default `1440`). Minutes, not hours, so tenants can set sub-hour windows — a prerequisite for the conversational-reply work in the Phase 2 backlog.
 
 **Human-in-the-loop feedback loop:** `POST /api/v1/corrections` (`src/controllers/reviewController.js`) is how a `FLAGGED_FOR_REVIEW` message becomes a permanent `CorrectionRule` for that tenant, closing the loop back into Level 2 Step A for future messages. There is no automatic promotion from LLM output to rule — an admin (human) always creates the rule explicitly via this endpoint.
 
 **Module load order / circular-require note:** `messageQueue.js` requires `replyQueue.js` requires `baileysManager.js`. `baileysManager.js` therefore requires `../queues/messageQueue` *lazily* (inside a function, see `getMessageQueue()`) rather than at top-level, to avoid a circular-require deadlock. Keep this lazy-require pattern if you add more cross-references between queues and `baileysManager.js`.
 
-**Testing:** `tests/level2Engine.test.js` mocks `src/db/prisma` and `src/services/ollamaClient` directly (`jest.mock`) rather than hitting a real database or Ollama instance — no test DB/Redis/Ollama setup is required to run `npm test`.
+**Testing:** `tests/level2Engine.test.js` mocks `src/db/prisma` and `src/services/ollamaClient` directly (`jest.mock`) rather than hitting a real database or Ollama instance — no test DB/Redis/Ollama setup is required to run `npm test`. `tests/queues/messageQueue.test.js` tests the incoming-messages worker the same way: it mocks `bullmq`'s `Worker` and pulls the processor function out of `Worker.mock.calls`. Because everything is mocked, a green suite says nothing about real Baileys/Prisma/Redis behavior — dependency upgrades of those need a live `docker compose` smoke test.
 
 **`web/nginx.conf` must send `no-cache` for `index.html` and `immutable` for `/assets/`.** Vite fingerprints asset filenames, so those can cache forever, but `index.html` is the one URL that never changes — with no cache header the browser reuses a stale copy after a deploy and keeps rendering the *previous* release while the server already serves the new one. This looked exactly like "the rebuild didn't work": the new bundle was present and served, and the page still showed old UI. If a UI change appears missing, check the bundle hash the served `index.html` references before assuming the build failed.
 
@@ -49,7 +49,7 @@ This is a single Express process (`src/server.js`) that also boots two in-proces
 
 **Dockerfile requires `openssl` installed explicitly** in all three stages. `node:24-slim` (Debian bookworm) ships without `libssl.so.1.1`/openssl CLI; without it Prisma can't detect the OpenSSL version and defaults to the wrong engine binary, crashing on boot with `libssl.so.1.1: cannot open shared object file`. Don't remove the `apt-get install -y openssl` lines when trimming the image.
 
-**Ollama model pull is a one-shot Compose service, not a manual step.** `docker-compose.yml` has an `ollama-pull` service (`depends_on: ollama: condition: service_healthy`, `entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-gemma3:4b}"]`, `restart: "no"`) that runs once per `up` and exits; `app` depends on it via `condition: service_completed_successfully`. `ollama pull` is idempotent against the `ollama_data` volume, so this is fast after the first run. If you change the model, set `OLLAMA_MODEL` in `.env` before `docker compose up` — don't hardcode a different model name only in `app`'s environment, or `ollama-pull` will pull a different model than the app requests from Ollama.
+**The Ollama image is pinned to an exact release (`ollama/ollama:0.40.22`), never `latest`, in both `ollama` and `ollama-pull`** — so a redeploy can't silently change Ollama's version, and the two services can never run different ones. Bump both lines together, deliberately. **Ollama model pull is a one-shot Compose service, not a manual step.** `docker-compose.yml` has an `ollama-pull` service (`depends_on: ollama: condition: service_healthy`, `entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-gemma3:4b}"]`, `restart: "no"`) that runs once per `up` and exits; `app` depends on it via `condition: service_completed_successfully`. `ollama pull` is idempotent against the `ollama_data` volume, so this is fast after the first run. If you change the model, set `OLLAMA_MODEL` in `.env` before `docker compose up` — don't hardcode a different model name only in `app`'s environment, or `ollama-pull` will pull a different model than the app requests from Ollama.
 
 **Migrations do not run automatically.** The container CMD is just `node src/server.js` — `prisma migrate deploy` must be run manually (`docker compose exec app npx prisma migrate deploy`) after first startup and after adding new migration files. There is no entrypoint script that does this on boot.
 
@@ -61,7 +61,7 @@ The original `x-api-key`-based API (`src/routes/api.js`, `requireTenant` middlew
 - **Super-admin portal** — `src/routes/admin.js`, mounted at `/api/v1/admin`. `SuperAdmin` (`prisma/schema.prisma`) is a platform-wide account model, not tenant-scoped — it has no `Tenant` relation.
 - Both are served to real users via a separate `web` Docker service (nginx + built SPA) on port 8080 that reverse-proxies `/api/*` to the `app` container's port 3000 — see `docker-compose.yml`. The `app` service's port 3000 is untouched and still answers direct curl calls.
 
-**Dual auth, one process.** `express-session` + `connect-redis` (`src/config/session.js`, `createSessionMiddleware()`) backs both portals with cookie sessions stored in the same Redis instance BullMQ already uses. **`connect-redis` is pinned to `^6.1.3`, not v10** — v10 dropped support for the `ioredis` client this codebase already uses everywhere else (queues, `redisAuthState.js`) and only works with the official `redis` package. Introducing a second Redis client library just for sessions wasn't worth it, so the fix was staying on the v6 API (`new (require('connect-redis')(session))({ client, prefix })` — the "wrap `session`" v6 constructor shape, not v10's `new RedisStore({...})`). Don't bump this package without re-checking that constraint.
+**Dual auth, one process.** `express-session` + `connect-redis` (`src/config/session.js`, `createSessionMiddleware()`) backs both portals with cookie sessions stored in the same Redis instance BullMQ already uses. **`connect-redis` is pinned to `^6.1.3`; never v9 or later** — v9 dropped support for the `ioredis` client this codebase already uses everywhere else (queues, `redisAuthState.js`); v9+ only work with the official `redis` package, and v11 is also ESM-only. Introducing a second Redis client library just for sessions wasn't worth it, so the fix was staying on the v6 API (`new (require('connect-redis')(session))({ client, prefix })` — the "wrap `session`" v6 constructor shape). v7 and v8 still support ioredis, so v8 is the only safe bump if one is ever needed: `const { RedisStore } = require('connect-redis')` + `new RedisStore({ client, prefix })`. (This note previously said the cutoff was v10; it is v9.) Don't bump this package without re-checking that constraint.
 
 `src/middleware/requireTenantSession.js` and `src/middleware/requireSuperAdmin.js` read `req.session.tenantId`/`req.session.superAdminId`, load the row from Postgres, and attach `req.tenant`/`req.superAdmin` — the exact same shape the API-key middleware attaches. `requireTenantSession` also re-checks `tenant.status === 'ACTIVE'` on every request (not just at login), so suspending a tenant mid-session immediately locks them out.
 
@@ -79,7 +79,7 @@ The original `x-api-key`-based API (`src/routes/api.js`, `requireTenant` middlew
 
 **Frontend (`web/`): Vite + React 19 + TypeScript + Tailwind CSS v4 + react-router-dom v7 + TanStack Query v5.** One SPA build, two route trees (`/portal/*`, `/admin/*`), each with its own auth context (`web/src/lib/authContext.tsx`: `usePortalAuth`/`useAdminAuth`) that polls its own `/me` endpoint to establish logged-in state — there's no shared auth context between the two portals even though they share a codebase and a session cookie mechanism. Reset-password pages (`ResetPasswordForm.tsx`, mounted at `/portal/reset-password` and `/admin/reset-password`) and a "Forgot password?" link (`ForgotPasswordForm.tsx`) on both login pages are wired to the real backend endpoints. **`web/src/index.css` needs BOTH `@import "tailwindcss";` (loads v4's default theme — spacing/radius/font-size scale) AND `@config "../tailwind.config.js";` (layers the custom color palette/dark mode on top)** — v4 does not auto-discover a JS config file the way v3 did, and `@config` alone only loads the *custom* colors, not the default scale utilities (`p-*`, `gap-*`, `text-sm`, `rounded-md`, etc.). Missing either line fails silently with no build error — if the theme ever looks unstyled or default-sized, check both directives are present and check the *compiled* CSS output for the missing utility class, not just that the build exits 0 (this exact "build succeeds, styles don't load" failure happened twice during development).
 
-**Pre-classification filtering lives in `src/services/messageFilter.js`, not inline in the worker.** `shouldSkip(tenant, remoteJid)` runs every gate in cost order — structural JID checks first (no DB), then contact policy, then rate limit, then burst limit — and returns a `SkipReason` or null. The worker writes one `SKIPPED` `MessageLog` for whatever it returns, so an ignored message is still auditable. Gates: **broadcast/newsletter** (`status@broadcast`, `@newsletter`) is never answerable and is dropped before any query — these were previously reaching the LLM, burning a classification per WhatsApp Status post; **direct chats** are skipped when `Tenant.replyToDirect` is false; **groups** (`@g.us`) follow `Tenant.groupReplyMode` (`NEVER` / `MENTIONED_ONLY` / `ALWAYS`); **contact filters** (`ContactFilter` rows, `BLOCK` always wins, `ALLOW` matters only under `contactPolicy: ALLOWLIST`); **rate limit** (`rateLimitMinutes`, one reply per contact per window); **burst limit** (`autoReplyBurstLimit`, max auto-replies to one contact per rolling hour). The burst limit exists specifically because the rate limit cannot stop two auto-responders: observed live with two tenants of this app messaging each other, each exchange landing just after the other's window expired, indefinitely. `greetingsOnly` is enforced later, in `replyGenerator.resolveOutcome`, because only the classifier can tell a greeting from a real question.
+**Pre-classification filtering lives in `src/services/messageFilter.js`, not inline in the worker.** `shouldSkip(tenant, remoteJid, { mentionsMe, remoteJidAlt })` runs every gate in cost order — structural JID checks first (no DB), then contact policy, then rate limit, then burst limit — and returns a `SkipReason` or null. The worker writes one `SKIPPED` `MessageLog` for whatever it returns, so an ignored message is still auditable. Gates: **broadcast/newsletter** (`status@broadcast`, `@newsletter`) is never answerable and is dropped before any query — these were previously reaching the LLM, burning a classification per WhatsApp Status post; **direct chats** are skipped when `Tenant.replyToDirect` is false; **groups** (`@g.us`) follow `Tenant.groupReplyMode` (`NEVER` / `MENTIONED_ONLY` / `ALWAYS`); **contact filters** (`ContactFilter` rows, `BLOCK` always wins, `ALLOW` matters only under `contactPolicy: ALLOWLIST`); **rate limit** (`rateLimitMinutes`, one reply per contact per window); **burst limit** (`autoReplyBurstLimit`, max auto-replies to one contact per rolling hour). The burst limit exists specifically because the rate limit cannot stop two auto-responders: observed live with two tenants of this app messaging each other, each exchange landing just after the other's window expired, indefinitely. `greetingsOnly` is enforced later, in `replyGenerator.resolveOutcome`, because only the classifier can tell a greeting from a real question.
 
 **`mentionsMe` must be resolved in `baileysManager`, not the worker.** `MENTIONED_ONLY` needs to know whether a message @-mentioned *this* account, and only the live socket knows its own identity (`sock.user`) — the queue worker has no access to it, and the flag cannot be recovered from the stored row later. `mentionDetector.mentionsMe(message, user)` compares stripped identifiers: the socket id carries a device suffix (`6581077109:57@s.whatsapp.net`), mentions arrive without one, and WhatsApp's LID addressing gives the same account a second unrelated id on `@lid` — this codebase sees `@lid` JIDs in practice, so both `user.id` and `user.lid` are matched. `contextInfo.mentionedJid` is read from every message variant (text, image, video, document, audio, sticker), not just `extendedTextMessage`, and a quoted reply to one of our own messages counts as addressing us. The resolved boolean rides the queue job and is persisted on `MessageLog.mentionsMe`.
 
@@ -152,6 +152,125 @@ against `rateLimitMinutes`/`autoReplyBurstLimit` history for that contact. Pass
 `remoteJid` ending in `@g.us` to test group behavior, or `mentionsMe: true` to
 test `MENTIONED_ONLY`.
 
+## Baileys 7: `@lid` identities and fatal close codes
+
+Upgraded from 6.7.24 to 7.2.1 in December 2026 because Baileys published six
+advisories (three high: remote process crashes, unverified Noise handshake
+certificates, retry receipts making an account re-send messages it received)
+affecting `<=7.0.1`, fixed only in 7.0.2 with **no 6.x backport**. These live
+only on the Baileys repo's own advisory page, **not** in the global database
+`npm audit` reads — `npm audit` reported Baileys 6.7.24 clean. Check
+https://github.com/WhiskeySockets/Baileys/security/advisories by hand when
+auditing. Use only `@whiskeysockets/baileys`: dozens of trojanized forks
+(`combined-baileys`, `@<scope>/baileys`) were published to npm in late 2026.
+
+**v7 loads fine from CommonJS.** 6.7.24 was already ESM (`"type": "module"`) and
+reached us via Node's require(esm); 7.x is the same, with no top-level await,
+so `require('@whiskeysockets/baileys').default` still returns `makeWASocket`.
+`redisAuthState.js` needed no change: it stores every signal key generically as
+`<type>-<id>`, so v7's new key types (`lid-mapping`, `device-list`, `tctoken`,
+`message-secret`, …) just work. It does not implement the optional
+`listIds`/`clear`, so `message-secret` entries are never pruned and the
+`tenant:<id>:auth:keys` hash grows slowly — fine for now, worth adding later.
+
+**A contact can have two JIDs.** WhatsApp may address one direct-chat contact
+by phone-number JID (`…@s.whatsapp.net`) or an unrelated `…@lid` JID; v7 puts
+the other one on `msg.key.remoteJidAlt` when it knows it. Matching only the
+exact `remoteJid` let an identity switch reset a contact's rate/burst history
+and slip past a `BLOCK` saved by phone number (and fail an `ALLOW` closed). Now:
+`baileysManager` puts `remoteJidAlt` (or `null`) on the queue job;
+`messageQueue` passes it to `shouldSkip` and persists it on
+`MessageLog.remoteJidAlt` (migration `20261212100000_message_log_remote_jid_alt`,
+nullable + indexed); `checkContactPolicy` looks up both JIDs (BLOCK wins over
+ALLOW), and `checkRateLimit`/`checkBurstLimit` count a reply if *either* JID
+appears in *either* column, so phone-number history from before the upgrade
+still applies to a contact now arriving as `@lid`. Replies still go to the
+`remoteJid` the message arrived on — Baileys' guidance is not to rewrite LIDs
+to phone numbers. If WhatsApp sends no alternate, behavior is the old
+exact-match. Groups are unaffected (their limits key on the group JID).
+
+**Fatal close codes stop, never reconnect.** The `connection.update` close
+branch treats `forbidden` (403), `connectionReplaced` (440) and
+`multideviceMismatch` (411) as fatal — `FATAL_CLOSE_CODES` in
+`baileysManager.js`, mirroring Baileys' own `defaultReconnectPolicy` — marking
+the session `DISCONNECTED` and sending the disconnect alert email instead of
+reconnecting. v7.2 maps `<conflict type="replaced">` (another client took over
+these creds — e.g. a second app instance, or `npm run dev` alongside Docker) to
+440; reconnecting on it recreates the two-sockets reconnect war described
+under "One live socket per tenant", just across processes. `loggedOut` (401)
+keeps its own branch because it also clears creds. Everything else (network
+drops, 428, 408, 515) still reconnects immediately.
+
+**Back up Redis before any Baileys upgrade** (`redis-cli SAVE` + copy
+`dump.rdb`, see README): rolling back after a major version has rewritten
+session state is not documented upstream.
+
+## Docker and secrets hardening
+
+- **Both Dockerfiles use `npm ci`, and `package-lock.json` is required** (the old
+  `package-lock.json*` glob made it optional). `npm install` in a build can
+  resolve a newer version inside a `^` range — exactly how the 2025–2026 npm
+  worm waves (chalk/debug, keyv/cacheable "Shai-Hulud", December 2026) reached
+  projects that never changed their own manifests. Several transitive packages
+  here (`keyv`, `cacheable`, `@cacheable/*` via Baileys) sat one patch below a
+  compromised release.
+- **Postgres, Redis and Ollama ports bind to `127.0.0.1`.** Published on
+  `0.0.0.0` they were reachable from the whole LAN — Postgres with
+  `postgres`/`postgres`, Redis with no password while holding every tenant's
+  WhatsApp creds and portal sessions. Containers reach each other over the
+  Compose network regardless; `app` (3000) and `web` (8080) stay LAN-reachable.
+- **`POSTGRES_PASSWORD` and `REDIS_PASSWORD` are required** (`${VAR:?…}` in
+  `docker-compose.yml`; compose refuses to start without them). The app's
+  `DATABASE_URL`/`REDIS_URL` are built from the same variables, so they can't
+  drift. Redis runs `--requirepass`; its healthcheck authenticates through
+  `REDISCLI_AUTH` and greps for `PONG`, because `redis-cli ping` can exit 0 on a
+  `NOAUTH` error. No code change was needed: every Redis client is created by
+  `createRedisConnection()` from `REDIS_URL`, and ioredis reads the password
+  from `redis://:<pw>@host`. Passwords must be URL-safe (`openssl rand -hex 32`).
+- **Gotcha: `POSTGRES_PASSWORD` only applies when the volume is first
+  initialised.** Changing it on an existing volume does nothing until you
+  `ALTER USER postgres WITH PASSWORD …` inside the container (command in
+  README "Security notes" and in a comment in `docker-compose.yml`) — otherwise
+  the app fails to authenticate with the new value.
+- **Local `.env` is the user's to edit**, never Claude's without asking. dotenv
+  does not expand `${VARS}`, so for `npm run dev` the passwords must be repeated
+  literally inside `DATABASE_URL`/`REDIS_URL` (see `.env.example`).
+
+## Dependency upgrade plan (December 2026)
+
+Researched against this codebase and done one phase at a time, each separately
+testable. **Phase 1 (Baileys 7) is done** — see the Baileys section above.
+Still to do, in order:
+
+2. **Low-risk bundle** — pino 10, dotenv 18, jest 30, supertest 7.3, React 19.3,
+   TanStack Query, Tailwind 4.3.5, `@vitejs/plugin-react` 6.3, oxlint, TypeScript 7
+   (native Go `tsc`; no stable JS API, but nothing in `web/` needs one). Only code
+   edit: `require('dotenv').config({ quiet: true })` — dotenv ≥17 logs an
+   "injected env" line on every `config()` call (stderr since 18). Keep
+   `@types/node` at `^24` to match the `node:24-slim` runtime, not 26. Baileys
+   pins `pino ^9`, so a nested pino 9 copy is expected and harmless.
+3. **Express 5** — the only breaking change hitting this code: `req.body` is
+   `undefined` (not `{}`) when no body parser ran, so `const { x } = req.body` in
+   ~8 controllers turns a body-less POST into a 500. Guard with `req.body ?? {}`.
+   No `*`/`?`/regex route paths, so path-to-regexp v8 is a non-issue;
+   `asyncHandler` becomes redundant (Express 5 forwards async errors) but harmless.
+4. **BullMQ 6, then ioredis 6** — BullMQ 6 stops bundling ioredis (optional peer
+   `>=5`), removes nothing used here. ioredis 6 defaults to RESP3; BullMQ had not
+   certified RESP3 as of 2026-12-11, so add `protocol: 2` in
+   `createRedisConnection()`. Keep connect-redis on 6 (see above).
+5. **Prisma 7.10.1** — **pin it explicitly**: the `prisma` CLI's npm `latest` tag
+   is an `8.0.0-rc`, so `npx prisma` / `npm i prisma@latest` installs a release
+   candidate. v7 requires a driver adapter (`@prisma/adapter-pg` + `pg`, passed to
+   `new PrismaClient({ adapter })` in `src/db/prisma.js`), moves the datasource URL
+   out of `schema.prisma` into a root `prisma.config.js` (read `process.env`, not
+   `env()`, which throws when `DATABASE_URL` is unset during the Docker
+   `prisma generate`), no longer auto-loads `.env` in the CLI, and needs the config
+   file copied in the Dockerfile builder stage. `prisma-client-js` still works in 7
+   (deprecated). Keep the openssl installs (the migration engine still needs
+   them). Migrations are unaffected. Smoke-test against a real DB, including
+   `AuditLog` writes — `auditService` passes plain `null` to `Json?` columns,
+   which the mocks hide.
+
 ## Postman collection
 
 `postman/personal-agent.postman_collection.json` (+ a matching
@@ -167,6 +286,7 @@ Import instructions are in `README.md`'s "Postman collection" section.
 
 Deliberately parked after the final whole-branch review of the portal work — real gaps, not yet built:
 
+- **Horizontal scaling: sticky per-tenant routing (design sketched, not implemented).** See "Horizontal scaling gotcha" above for the constraint — a tenant's Baileys socket lives in exactly one instance's memory, so `outgoing-replies-queue` jobs can land on an instance with no socket for that tenant and silently no-op. Sketch: (1) give each app process a stable instance ID at boot; (2) a Redis-backed ownership registry (`tenant:<id>:ownerInstance`) written by `startSession()`/`resumeActiveSessions()` whenever a socket is created for a tenant, cleared on logout/teardown; (3) replace the single shared `outgoing-replies-queue` with one queue per instance (`outgoing-replies-queue:<instanceId>`) — `messageQueue` looks up the owning instance before enqueueing a reply job and targets that instance's queue specifically, since BullMQ has no native "route to a specific worker" concept. HTTP requests are not the routing problem — only `startSession`/`reconnectSession` touch the live socket, and those just need to record ownership wherever they happen to run. Open questions before implementing: what to do with jobs enqueued while no instance currently owns a tenant (probably the existing no-op/`SKIPPED`-log behavior is fine), and how ownership gets reassigned when the owning instance crashes rather than shutting down cleanly.
 - **Conversational replies instead of one-shot auto-replies (the user's next major feature).** Today the pipeline is strictly single-turn: one inbound message → classify → at most one reply, and `rateLimitMinutes` then suppresses every further auto-reply to that contact for the whole window. There is no conversation state anywhere — `MessageLog` rows are independent, nothing is threaded by `remoteJid`, and `ollamaClient.js` sends a fixed system prompt with no history. Making this a real chat means: persisting per-contact conversation history, passing it to the LLM as multi-turn context, and rethinking the rate limiter (which currently exists to *prevent* back-and-forth — a chat needs a different guardrail, e.g. per-conversation turn caps or an idle timeout, not a blanket one-reply-per-window). The `rateLimitHours` → `rateLimitMinutes` change was the first step, enabling sub-hour windows. Treat this as a design/brainstorming task before any implementation — it changes the core pipeline contract in step 3-6 above.
 - **No "disconnected sessions" visibility panel for super-admins.** This was an explicit early requirement (super-admin should see which tenants are disconnected via a dashboard section, no separate alert channel needed) and isn't built — `GET /admin/system/health` doesn't surface it, and there's no admin UI for it either.
 - **Password reset doesn't invalidate other active sessions.** The original spec called for this, but it needs new infrastructure (a per-user session-ID index in Redis, so "kill every other session for this account" is possible) that doesn't exist anywhere in this codebase yet — not a one-line fix.

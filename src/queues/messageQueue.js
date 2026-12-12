@@ -26,6 +26,8 @@ function startMessageWorker() {
     async (job) => {
       const { tenantId, sessionId, remoteJid, senderName, mentionsMe, messageType, text, mediaBase64, messageKey } =
         job.data;
+      // Absent on jobs queued before Baileys 7; null means "no alternate known".
+      const remoteJidAlt = job.data.remoteJidAlt || null;
 
       const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
       if (!tenant) {
@@ -33,7 +35,7 @@ function startMessageWorker() {
         return;
       }
 
-      const skipReason = await shouldSkip(tenant, remoteJid, { mentionsMe });
+      const skipReason = await shouldSkip(tenant, remoteJid, { mentionsMe, remoteJidAlt });
       if (skipReason) {
         logger.info({ tenantId, remoteJid, skipReason }, 'Message skipped before classification');
         await prisma.messageLog.create({
@@ -41,6 +43,7 @@ function startMessageWorker() {
             tenantId,
             sessionId,
             remoteJid,
+            remoteJidAlt,
             senderName,
             mentionsMe: Boolean(mentionsMe),
             messageType,
@@ -67,6 +70,7 @@ function startMessageWorker() {
           tenantId,
           sessionId,
           remoteJid,
+          remoteJidAlt,
           senderName,
           mentionsMe: Boolean(mentionsMe),
           messageType,

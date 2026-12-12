@@ -130,6 +130,10 @@ model MessageLog {
   tenant            Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   sessionId         String
   remoteJid         String
+  // The same contact's other JID when Baileys knows it (msg.key.remoteJidAlt): the
+  // phone-number JID if remoteJid is an @lid, or vice versa. Rate/burst limits match
+  // either column so a contact's history survives WhatsApp switching their identity.
+  remoteJidAlt      String?
   // WhatsApp display name of the sender (Baileys msg.pushName), used to personalize
   // replies. Absent for broadcasts and some group events.
   senderName        String?
@@ -153,6 +157,7 @@ model MessageLog {
   updatedAt         DateTime      @updatedAt
 
   @@index([tenantId, remoteJid])
+  @@index([tenantId, remoteJidAlt])
   @@index([tenantId, status])
   @@map("message_logs")
 }

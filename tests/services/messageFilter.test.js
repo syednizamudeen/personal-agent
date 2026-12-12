@@ -1,10 +1,17 @@
 jest.mock('../../src/db/prisma', () => ({
-  contactFilter: { findFirst: jest.fn() },
+  contactFilter: { findMany: jest.fn() },
   messageLog: { count: jest.fn(), findFirst: jest.fn() },
 }));
 
 const prisma = require('../../src/db/prisma');
-const { SkipReason, checkJid, checkContactPolicy, checkBurstLimit, shouldSkip } = require('../../src/services/messageFilter');
+const {
+  SkipReason,
+  checkJid,
+  checkContactPolicy,
+  checkBurstLimit,
+  checkRateLimit,
+  shouldSkip,
+} = require('../../src/services/messageFilter');
 
 const TENANT = {
   id: 't1',
@@ -65,22 +72,22 @@ describe('checkContactPolicy', () => {
   beforeEach(() => jest.clearAllMocks());
 
   it('blocks a contact with a BLOCK filter even under the ALL policy', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue({ type: 'BLOCK' });
+    prisma.contactFilter.findMany.mockResolvedValue([{ type: 'BLOCK' }]);
     expect(await checkContactPolicy('t1', 'x@s.whatsapp.net', 'ALL')).toBe(SkipReason.BLOCKED_CONTACT);
   });
 
   it('allows an unlisted contact under the ALL policy', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue(null);
+    prisma.contactFilter.findMany.mockResolvedValue([]);
     expect(await checkContactPolicy('t1', 'x@s.whatsapp.net', 'ALL')).toBeNull();
   });
 
   it('skips an unlisted contact under the ALLOWLIST policy', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue(null);
+    prisma.contactFilter.findMany.mockResolvedValue([]);
     expect(await checkContactPolicy('t1', 'x@s.whatsapp.net', 'ALLOWLIST')).toBe(SkipReason.NOT_ALLOWLISTED);
   });
 
   it('allows an ALLOW-listed contact under the ALLOWLIST policy', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue({ type: 'ALLOW' });
+    prisma.contactFilter.findMany.mockResolvedValue([{ type: 'ALLOW' }]);
     expect(await checkContactPolicy('t1', 'x@s.whatsapp.net', 'ALLOWLIST')).toBeNull();
   });
 });
@@ -111,21 +118,86 @@ describe('shouldSkip ordering', () => {
 
   it('rejects a broadcast without touching the database', async () => {
     expect(await shouldSkip(TENANT, 'status@broadcast')).toBe(SkipReason.BROADCAST);
-    expect(prisma.contactFilter.findFirst).not.toHaveBeenCalled();
+    expect(prisma.contactFilter.findMany).not.toHaveBeenCalled();
     expect(prisma.messageLog.findFirst).not.toHaveBeenCalled();
   });
 
   it('passes a normal message through every gate', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue(null);
+    prisma.contactFilter.findMany.mockResolvedValue([]);
     prisma.messageLog.findFirst.mockResolvedValue(null);
     prisma.messageLog.count.mockResolvedValue(0);
     expect(await shouldSkip(TENANT, '6591234567@s.whatsapp.net')).toBeNull();
   });
 
   it('reports the rate limit before spending a burst-limit query', async () => {
-    prisma.contactFilter.findFirst.mockResolvedValue(null);
+    prisma.contactFilter.findMany.mockResolvedValue([]);
     prisma.messageLog.findFirst.mockResolvedValue({ id: 'recent' });
     expect(await shouldSkip(TENANT, '6591234567@s.whatsapp.net')).toBe(SkipReason.RATE_LIMITED);
     expect(prisma.messageLog.count).not.toHaveBeenCalled();
+  });
+});
+
+// Baileys 7 may address the same direct-chat contact by phone-number JID or by an
+// unrelated @lid JID, and attaches the other one as msg.key.remoteJidAlt when known.
+// Matching only the exact JID let a contact's identity switch reset their rate/burst
+// history and slip past a BLOCK saved under their phone number.
+describe('matching a contact under either of its JIDs', () => {
+  const LID = '187654321098765@lid';
+  const PN = '6591234567@s.whatsapp.net';
+
+  beforeEach(() => jest.clearAllMocks());
+
+  // Fake contact_filters table: findMany honours `jid: { in: [...] }` like Postgres would.
+  function withFilters(rows) {
+    prisma.contactFilter.findMany.mockImplementation(async ({ where }) =>
+      rows.filter((r) => r.tenantId === where.tenantId && where.jid.in.includes(r.jid))
+    );
+  }
+
+  it('blocks a contact whose BLOCK filter was saved under its other JID', async () => {
+    withFilters([{ tenantId: 't1', jid: PN, type: 'BLOCK' }]);
+    expect(await shouldSkip(TENANT, LID, { remoteJidAlt: PN })).toBe(SkipReason.BLOCKED_CONTACT);
+  });
+
+  it('honours an ALLOW saved under the other JID on an allowlist tenant', async () => {
+    withFilters([{ tenantId: 't1', jid: PN, type: 'ALLOW' }]);
+    prisma.messageLog.findFirst.mockResolvedValue(null);
+    prisma.messageLog.count.mockResolvedValue(0);
+    expect(await shouldSkip({ ...TENANT, contactPolicy: 'ALLOWLIST' }, LID, { remoteJidAlt: PN })).toBeNull();
+  });
+
+  it('lets BLOCK win when the two JIDs carry conflicting filters', async () => {
+    withFilters([
+      { tenantId: 't1', jid: LID, type: 'ALLOW' },
+      { tenantId: 't1', jid: PN, type: 'BLOCK' },
+    ]);
+    expect(await checkContactPolicy('t1', [LID, PN], 'ALLOWLIST')).toBe(SkipReason.BLOCKED_CONTACT);
+  });
+
+  it('counts replies logged under either JID, in either column, toward the rate limit', async () => {
+    prisma.messageLog.findFirst.mockResolvedValue(null);
+    await checkRateLimit('t1', [LID, PN], 1440);
+    expect(prisma.messageLog.findFirst.mock.calls[0][0].where).toMatchObject({
+      tenantId: 't1',
+      status: 'AUTO_REPLIED',
+      OR: [{ remoteJid: { in: [LID, PN] } }, { remoteJidAlt: { in: [LID, PN] } }],
+    });
+  });
+
+  it('counts replies logged under either JID toward the burst limit', async () => {
+    prisma.messageLog.count.mockResolvedValue(0);
+    await checkBurstLimit('t1', [LID, PN], 5);
+    expect(prisma.messageLog.count.mock.calls[0][0].where).toMatchObject({
+      OR: [{ remoteJid: { in: [LID, PN] } }, { remoteJidAlt: { in: [LID, PN] } }],
+    });
+  });
+
+  it('queries only the one JID when no alternate is known', async () => {
+    withFilters([]);
+    prisma.messageLog.findFirst.mockResolvedValue(null);
+    prisma.messageLog.count.mockResolvedValue(0);
+    await shouldSkip(TENANT, LID);
+    expect(prisma.contactFilter.findMany.mock.calls[0][0].where.jid).toEqual({ in: [LID] });
+    expect(prisma.messageLog.findFirst.mock.calls[0][0].where.OR[0]).toEqual({ remoteJid: { in: [LID] } });
   });
 });
