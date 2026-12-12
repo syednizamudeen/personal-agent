@@ -403,7 +403,7 @@ web on `WEB_PORT` (default 8090 — 8080 is taken on the owner's Pi), and Ollama
 capped at `mem_limit: 4608m` / `cpus: 3` with `OLLAMA_NUM_PARALLEL=1`,
 `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE=24h` because the Pi also runs
 DNS and home automation — an uncapped model can starve or OOM-kill them. Port
-numbers come from the Pi's `.env` so a clash never needs a repo change. The repo
+numbers come from the `production` GitHub Environment (written to the Pi's `.env`) so a clash never needs a repo change. The repo
 is public: never commit the Pi's address, username, hostname or tailnet name
 (use `<pi-hostname>`, `<tailnet>` placeholders).
 
@@ -421,9 +421,17 @@ actions pinned to full commit SHAs, bumped under the release cooldown. Actions
 logs of this public repo are public, so `deploy.sh` never prints `.env`,
 `docker compose config`, its deploy path (contains the Pi's username) or app logs
 (contacts' numbers and messages) — on a failed health check it prints only
-`docker compose ps`. `deploy.sh` rsyncs with `--delete` but excludes `/.env*`
-(except `.env.example`) and `docker-compose.override.yml`, so the Pi's secrets
-survive; it runs `prisma migrate deploy` before `up -d`, so migrations must stay
+`docker compose ps`. The Pi's settings live in the GitHub Environment
+`production` (deployment branches: `main` only; the `deploy` job declares
+`environment: production`): secrets for anything secret or personal (passwords,
+`APP_BASE_URL` with the tailnet name, SMTP login), variables only for harmless
+values, because each step's log lists its variables in this public repo.
+`deploy.sh` checks the four required ones (failing by name, before any Docker
+command), refuses a value with `'` or a line break, and writes `.env` with
+single-quoted values, mode 600, on every deploy (`tests/deploy/deploy.test.js`
+runs the real script with stand-in `docker`/`curl`). It rsyncs with `--delete`
+but excludes `/.env*` (except `.env.example`) and `docker-compose.override.yml`;
+it runs `prisma migrate deploy` before `up -d`, so migrations must stay
 backward compatible with the previous release (no rollback). It also refuses
 Compose older than 2.24.4 (`!override`), builds with `--pull` so base images get
 OS fixes, reads `APP_PORT` tolerating `export`, quotes, comments and CRLF, and

@@ -635,8 +635,8 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
       replies through the dev test endpoint), but without WhatsApp connected.
 - [ ] Rate limiting on the two login endpoints (listed above) — the one
       feature gap that matters most once the portal is on the public internet.
-- [ ] Raspberry Pi go-live: the runner, repo settings and the Pi's `.env`
-      ("CI/CD" and "Running on a Raspberry Pi"), then the go-live runbook in
+- [ ] Raspberry Pi go-live: the runner, repo settings and the `production`
+      GitHub Environment ("CI/CD" and "Running on a Raspberry Pi"), then the go-live runbook in
       `docs/superpowers/plans/2026-12-12-raspberry-pi-deployment.md`, Task 8.
 
 ### Maintenance and tech debt
@@ -851,17 +851,32 @@ directory as `docker-compose.override.yml` on every deploy. It:
   time, with the model kept loaded for 24 h, so the Pi's other services are
   never starved.
 
-**The Pi's `.env`** (in the deploy directory, `chmod 600`, never in git):
+**The Pi's settings live in GitHub**, in the repo's **Environment** called
+`production` (**Settings → Environments**). Every deploy writes them to `.env`
+in the deploy directory (`chmod 600`, never in git), replacing the previous
+one. To change a setting, change it there and re-run the deploy. Set the
+environment's **Deployment branches and tags** to `main` only, so no other
+branch or pull request can ever receive these values.
 
-| Variable | Pi value |
-|---|---|
-| `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `SESSION_SECRET` | fresh values from `openssl rand -hex 32` |
-| `OLLAMA_MODEL` | `qwen3.5:4b` (fall back to `gemma3:4b` if memory is short) |
-| `MESSAGE_WORKER_CONCURRENCY` | `1` — the Pi runs one AI request at a time anyway |
-| `OLLAMA_TIMEOUT_MS` | `300000` |
-| `WEB_PORT`, `APP_PORT` | `8090`, `3000` — change here if either is taken |
-| `APP_BASE_URL` | `https://<pi-hostname>.<tailnet>.ts.net` |
-| `SESSION_COOKIE_SECURE` | `true` |
+| Name | Kind | Pi value |
+|---|---|---|
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `SESSION_SECRET` | secret | fresh values: `openssl rand -hex 32 \| pbcopy` on a Mac, then paste |
+| `APP_BASE_URL` | secret | `https://<pi-hostname>.<tailnet>.ts.net` |
+| `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | secret | only if email is used |
+| `OLLAMA_MODEL` | variable | `qwen3.5:4b` (fall back to `gemma3:4b` if memory is short) |
+| `MESSAGE_WORKER_CONCURRENCY` | variable | `1` — the Pi runs one AI request at a time anyway |
+| `OLLAMA_TIMEOUT_MS` | variable | `300000` |
+| `WEB_PORT`, `APP_PORT` | variable | `8090`, `3000` — change here if either is taken |
+| `SESSION_COOKIE_SECURE` | variable | `true` |
+| `SMTP_HOST`, `SMTP_PORT` | variable | only if email is used |
+
+**Secret or variable?** Secrets are hidden in every log. Variables are not:
+each deploy step's log lists them, and this repo's logs are public. Anything
+personal (the tailnet address, an email address) is therefore a secret. The
+first four secrets are required; the deploy stops, naming the missing one,
+without them. A value can't contain a `'` or a line break. **Changing
+`POSTGRES_PASSWORD` later** does nothing to an existing database on its own;
+see "Security notes".
 
 **Reaching the portal (Tailscale only, for now).** In the Tailscale admin
 console, turn on MagicDNS and HTTPS certificates. Then, on the Pi:
@@ -920,7 +935,8 @@ Two workflows in `.github/workflows/`:
 | `ci-cd.yml` | every push to `main`, or **Run workflow** | tests on GitHub's runners, deploy on the Pi | the tests above, then `deploy/rpi/deploy.sh` |
 
 **What a deploy does** (`deploy/rpi/deploy.sh`): copies the checked-out code
-into `~/personal-agent` on the Pi (the Pi's `.env` is never touched), puts the
+into `~/personal-agent` on the Pi, writes `.env` there from the `production`
+environment, puts the
 Pi's override in place, checks Docker Compose is 2.24.4 or later, builds the
 images (refreshing their base images for security fixes), starts Postgres and Redis, runs
 `prisma migrate deploy`, starts everything, and waits up to 3 minutes for
@@ -947,8 +963,8 @@ images (refreshing their base images for security fixes), starts Postgres and Re
    your own admin account, inside the runner's folder
    (`~github-runner/actions-runner`): `sudo ./svc.sh install github-runner`,
    then `sudo ./svc.sh start`.
-4. Create `~github-runner/personal-agent/.env` (see "Running on a Raspberry
-   Pi"), and `chmod 600` it.
+4. Create the `production` environment and its values (see "Running on a
+   Raspberry Pi").
 
 **Security: the repo is public, and the runner is on a home network.**
 

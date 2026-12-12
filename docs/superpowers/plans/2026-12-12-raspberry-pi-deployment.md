@@ -239,42 +239,48 @@ The same 13 messages (greetings in English, Singlish, Malay, Tamil and Chinese; 
 
 Operational. Every step that changes the laptop, the Pi or GitHub is announced and done only after the owner says go. Don't continue past a failed check.
 
-- [ ] **Step 1: Runner user on the Pi.** The owner runs the `sudo` commands; Claude prepares them:
-  - create a dedicated user `github-runner` in the `docker` group, so workflow logs show no personal username;
-  - download the official `actions/runner` arm64 release to its home, verifying the SHA-256 published on the release page;
-  - check the Pi's hostname: job logs (public) print it as "Machine name". If it is personal, the owner renames it first (`hostnamectl`), after checking nothing else on the Pi depends on it;
-  - check `docker compose version` is 2.24.4 or later (the override uses `!override`), and that `docker info` shows no "No memory limit support" warning; otherwise add `cgroup_enable=memory cgroup_memory=1` to `/boot/firmware/cmdline.txt` and reboot.
-
-  The owner then gets the registration token from GitHub (Settings → Actions → Runners → New self-hosted runner) and runs `./config.sh --url https://github.com/<owner>/personal-agent --token <token> --name pi-runner --labels personal-agent --unattended`, then, from the owner's own admin account in the runner folder, `sudo ./svc.sh install github-runner && sudo ./svc.sh start`.
-
-  Check: the runner shows **Idle** in GitHub.
+- [x] **Step 1: Runner user on the Pi** (done 2026-12-13):
+  - user `github-runner` created, in the `docker` group, no `sudo`;
+  - `actions/runner` v2.339.0 linux-arm64 unpacked in `~github-runner/actions-runner`, SHA-256 checked against the release notes;
+  - Docker memory limits enabled (`cgroup_enable=memory cgroup_memory=1` in `/boot/firmware/cmdline.txt`, backup kept), rebooted, all other containers back;
+  - Compose 5.8.1; ports 3000 and 8090 free;
+  - hostname: the owner chose to keep it, knowing it appears in public job logs.
 - [ ] **Step 2: Repo settings (owner).**
+  - cancel any CI/CD run still waiting for a runner (Actions tab), so nothing deploys early;
   - "Require approval for all external contributors" is on (older wording: "all outside collaborators");
   - the default workflow permissions are read-only.
-- [ ] **Step 3: The Pi's `.env` in `~github-runner/personal-agent/`,** with the owner's approval: fresh passwords and `SESSION_SECRET`, plus the Task 6 keys; `chmod 600`, owned by `github-runner`. Nothing is printed.
+- [ ] **Step 3: GitHub Environment `production` (owner, in GitHub).** Settings → Environments → **New environment** `production`:
+  - **Deployment branches and tags** → **Selected branches and tags** → `main` (no other branch or pull request can receive its secrets);
+  - optional: **Required reviewers** → the owner, so each deploy waits for approval;
+  - **secrets:** `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `SESSION_SECRET` (each from `openssl rand -hex 32 | pbcopy` on the Mac, pasted straight into GitHub, never displayed), `APP_BASE_URL` = `https://<pi-hostname>.<tailnet>.ts.net` (a secret because variables show in public logs), and `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` only if email is used;
+  - **variables:** `OLLAMA_MODEL=qwen3.5:4b`, `MESSAGE_WORKER_CONCURRENCY=1`, `OLLAMA_TIMEOUT_MS=300000`, `WEB_PORT=8090`, `APP_PORT=3000`, `SESSION_COOKIE_SECURE=true`, and `SMTP_HOST`, `SMTP_PORT` only if email is used.
+
+  Check: 4 required secrets and 6 variables listed (plus email ones if used).
 - [ ] **Step 4: Freeze and back up the laptop.**
   1. `docker compose stop app`;
   2. `docker compose up -d postgres`;
-  3. `pg_dump` (gzip). Redis is **not** moved: it holds the current number's WhatsApp login, which must not reach the Pi;
+  3. `pg_dump --clean --if-exists` (gzip), so it can be restored over the schema the first deploy creates. Redis is **not** moved: it holds the WhatsApp logins, which must not reach the Pi;
   4. `docker compose down` (**not** `-v`).
-  5. (owner) On the phone of the number linked today: WhatsApp → **Linked devices** → log out the device named after the tenant.
+  5. (owner) On the phones of the numbers linked today: WhatsApp → **Linked devices** → log out the device named after the tenant.
 
-  Check: the dump is non-empty, nothing is running on the laptop, and the linked device is gone from the phone.
-- [ ] **Step 5: Restore the database on the Pi.**
-  1. `scp` the dump to the Pi, **outside** `~github-runner/personal-agent` (every deploy deletes unknown files there; it never goes into the repo either);
-  2. as `github-runner`, in the deploy dir: `docker compose up -d postgres`, then restore the SQL;
-  3. mark every restored session `LOGGED_OUT` (`UPDATE whatsapp_sessions SET status='LOGGED_OUT', "qrCode"=NULL`), so the first boot doesn't try to resume a login that isn't there.
-
-  This needs the repo files in the deploy dir first, so run `deploy.sh` steps 1–3 by hand, or `rsync` the working tree. Redis starts empty.
-
-  Check: the tenant, correction-rule and contact-filter counts match the laptop, and no session is in `CONNECTED`, `PENDING_QR` or `DISCONNECTED`.
-- [ ] **Step 6: First deploy through GitHub.** The owner commits and pushes Tasks 1–7 (or triggers `workflow_dispatch`).
+  Check: the dump is non-empty, nothing is running on the laptop, and the linked devices are gone from the phones.
+- [ ] **Step 5: Register the runner and deploy (empty database).**
+  1. The owner copies a registration token (Settings → Actions → Runners → **New self-hosted runner**); as `github-runner`: `./config.sh --url https://github.com/<owner>/personal-agent --token <token> --name pi-runner --labels personal-agent --unattended`, then from an admin account in the runner folder `sudo ./svc.sh install github-runner && sudo ./svc.sh start`. Check: the runner shows **Idle**.
+  2. **Run workflow** on CI/CD (approve it if reviewers are on). The first deploy builds both images on the Pi and downloads the model (~3 GB), so it can take most of an hour.
 
   Check:
-  - both jobs are green;
+  - both jobs are green, and `.env` exists in the deploy dir with mode 600;
   - the deploy log shows no secrets and no personal paths;
-  - `free -h` shows at least 1 GB available with the model loaded (send one test message first). If it doesn't, switch the Pi's `OLLAMA_MODEL` to `gemma3:4b` (~0.3 GB less) rather than lowering the cap;
-  - the Pi's other Compose project is untouched (same container list and uptimes as before).
+  - the Pi's other Compose project is untouched (same container list as before).
+- [ ] **Step 6: Restore the database on the Pi.**
+  1. `scp` the dump to the Pi, **outside** `~github-runner/personal-agent` (every deploy deletes unknown files there; it never goes into the repo either);
+  2. as `github-runner`, in the deploy dir: `docker compose stop app`, restore the SQL into `postgres`;
+  3. mark every restored session `LOGGED_OUT` (`UPDATE whatsapp_sessions SET status='LOGGED_OUT', "qrCode"=NULL`), so the app doesn't try to resume a login that isn't there;
+  4. `docker compose start app`.
+
+  Check:
+  - the tenant, correction-rule and contact-filter counts match the laptop, and no session is in `CONNECTED`, `PENDING_QR` or `DISCONNECTED`;
+  - `free -h` shows at least 1 GB available with the model loaded (send one dev test message first). If it doesn't, set the `OLLAMA_MODEL` variable to `gemma3:4b` (~0.3 GB less) and re-run the deploy, rather than lowering the cap.
 - [ ] **Step 6b: Link the spare number (owner).** The spare number needs WhatsApp (regular or Business app) on a phone that stays switched on and online: WhatsApp logs out linked devices when the phone has been offline for about 14 days. In the portal, **New session**, then scan the QR from the spare number's phone (Linked devices → Link a device).
 
   Check: the session shows **Connected**, and the phone lists a linked device named after the tenant.

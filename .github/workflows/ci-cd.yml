@@ -16,6 +16,9 @@ jobs:
 
   deploy:
     needs: test
+    # Holds the Pi's settings. Its deployment-branch rule (main only) means no other
+    # branch, and no pull request, can ever be given these secrets.
+    environment: production
     # Run workflow lets you pick any branch; only main is ever deployed.
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, ARM64, personal-agent]
@@ -31,3 +34,22 @@ jobs:
           persist-credentials: false
       - name: Deploy
         run: bash deploy/rpi/deploy.sh "$GITHUB_WORKSPACE"
+        # From the GitHub Environment "production"; deploy.sh writes them to the Pi's .env.
+        # Secrets are masked in logs. Variables are not (each step's log lists them), so
+        # anything personal, such as the tailnet address, must be a secret.
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          APP_BASE_URL: ${{ secrets.APP_BASE_URL }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          MESSAGE_WORKER_CONCURRENCY: ${{ vars.MESSAGE_WORKER_CONCURRENCY }}
+          OLLAMA_TIMEOUT_MS: ${{ vars.OLLAMA_TIMEOUT_MS }}
+          WEB_PORT: ${{ vars.WEB_PORT }}
+          APP_PORT: ${{ vars.APP_PORT }}
+          SESSION_COOKIE_SECURE: ${{ vars.SESSION_COOKIE_SECURE }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_PORT: ${{ vars.SMTP_PORT }}
