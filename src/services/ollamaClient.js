@@ -48,7 +48,7 @@ function buildSystemPrompt(tenant = {}, senderName) {
   // not turn a "salam" into a pitch. Kept last so it overrides the persona above.
   if (tenant.greetingsOnly) {
     rules.push(
-      'Greetings and wishes are the only messages answered automatically. Reply to them with a short, warm greeting back and nothing else: no questions, offers, plans or follow-ups, even if the instructions above ask for them. If they wish the owner well (a birthday, a festival), thank them.',
+      'Greetings and wishes are the only messages answered automatically. For them, suggestedReply is only the matching greeting, in a few words: "Wa alaikum salam!", "Good morning!", "Happy new year to you too!", or "Thank you!" when they wish the owner well (a birthday, a festival). Add nothing after it: no well-wishes, questions, offers, plans or follow-ups, even if the instructions above ask for them.',
     );
   }
 

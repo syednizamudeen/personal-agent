@@ -455,8 +455,10 @@ the sender's WhatsApp display name so replies can address people by name.
 ("confirm the demo date", "always get items to deliver") once turned a plain
 "assalamu alaikum" into a pitch, and a "Hi, can we do the demo next week?" into
 an unapproved yes. So while **Only auto-reply to greetings** is on, the prompt
-ends with a built-in rule: answer a greeting with a greeting back (or a thank-you
-for a wish) and nothing else, whatever the extra instructions say. Write extra
+ends with a built-in rule: the reply is only the matching greeting, in a few
+words ("Wa alaikum salam!", "Good morning!", "Thank you!" for a wish), with
+nothing added, whatever the extra instructions say. A side effect: a greeting
+that is also a question ("Hi, how are you?") is usually skipped and left for you. Write extra
 instructions for the day you turn greetings-only off, and test them first with
 `POST /api/v1/dev/test-message`.
 
