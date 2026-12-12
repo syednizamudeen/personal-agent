@@ -622,6 +622,16 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
       card in the tenant portal (today only a super-admin can change them),
       let the corrections card set a custom fixed reply, and add a review
       queue for `FLAGGED_FOR_REVIEW` messages
+- [ ] Built-in assistant behaviour + business knowledge (RAG) — to design
+      week of 2026-12-14. Today good replies depend on each tenant writing
+      good free-text persona instructions; move that behaviour into the
+      product (guided options, not free text), then let the assistant answer
+      business questions (prices, hours, services) from each tenant's own
+      knowledge. Open question first: which questions may it answer alone,
+      and which must always wait for the owner. Pi constraint: ~1.5 GB RAM
+      free beside qwen3.5:4b, so start with FAQ-in-prompt or Postgres
+      keyword search; a separate embedding model only if knowledge outgrows
+      them. Measure real reply time on the Pi before deciding
 - [ ] Minor: duplicate `loginEmail` on tenant update returns a clean 409
       instead of a generic 500; `TenantDetail`'s suspend/reactivate mutation
       invalidates the tenant-list query; both portals' `/me` check is
