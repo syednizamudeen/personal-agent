@@ -208,8 +208,11 @@ containers (exact commands are in each file's header):
 - `scripts/smoke/postgres-smoke.js` — Prisma through the `pg` adapter after
   `prisma migrate deploy`: contact matching, audit-log writes and the database
   error codes the code relies on, against a real `postgres:16`.
+- `scripts/smoke/nginx-upstream-smoke.sh` — the portal's nginx still reaches
+  the app after the app container is recreated with a new address. Run it
+  after changing `web/nginx.conf`; it starts and removes its own containers.
 
-Never point either one at a real database: they create test rows.
+Never point the first two at a real database: they create test rows.
 
 ## Onboarding a tenant
 
