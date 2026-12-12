@@ -275,7 +275,7 @@
             "url": "{{baseUrl}}/admin/tenants/{{tenantId}}",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"loginEmail\": \"tenant@example.com\",\n  \"groupReplyMode\": \"NEVER\",\n  \"greetingsOnly\": true,\n  \"replyToDirect\": true,\n  \"contactPolicy\": \"ALL\",\n  \"autoReplyBurstLimit\": 5,\n  \"rateLimitMinutes\": 1440,\n  \"status\": \"ACTIVE\",\n  \"assistantName\": \"Aria\",\n  \"ownerName\": \"Nizam\",\n  \"businessInfo\": \"Runs a BBQ catering business in Singapore.\",\n  \"personaInstructions\": \"Always confirm the event date before quoting.\"\n}"
+              "raw": "{\n  \"loginEmail\": \"tenant@example.com\",\n  \"groupReplyMode\": \"NEVER\",\n  \"greetingsOnly\": true,\n  \"replyToDirect\": true,\n  \"contactPolicy\": \"ALL\",\n  \"autoReplyBurstLimit\": 5,\n  \"rateLimitMinutes\": 1440,\n  \"status\": \"ACTIVE\",\n  \"assistantName\": \"Aria\",\n  \"ownerName\": \"Alex\",\n  \"businessInfo\": \"Runs a BBQ catering business in Singapore.\",\n  \"personaInstructions\": \"Always confirm the event date before quoting.\"\n}"
             },
             "description": "Only send the fields you want changed — the handler ignores undefined fields rather than blanking them. apiKey/passwordHash cannot be set this way."
           }

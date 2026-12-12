@@ -22,6 +22,12 @@ function resolveOutcome(level2Result, tenant = {}) {
     }
   }
 
+  // Checked before greetingsOnly: nobody has seen this photo yet, so skipping it
+  // would hide it from the owner.
+  if (level2Result.source === 'IMAGE_UNREADABLE') {
+    return { status: 'FLAGGED_FOR_REVIEW', reply: null };
+  }
+
   const c = level2Result.classification || {};
 
   if (c.isForwardedContent) {

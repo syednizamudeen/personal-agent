@@ -1,8 +1,12 @@
 jest.mock('bullmq', () => ({
   Queue: jest.fn(() => ({ add: jest.fn() })),
-  Worker: jest.fn(),
+  Worker: jest.fn(() => ({ on: jest.fn() })),
 }));
 jest.mock('../../src/config/redis', () => ({ createRedisConnection: jest.fn(() => ({})) }));
+jest.mock('../../src/config/env', () => ({
+  ...jest.requireActual('../../src/config/env'),
+  messageWorkerConcurrency: 2,
+}));
 jest.mock('../../src/db/prisma', () => ({
   tenant: { findUnique: jest.fn() },
   messageLog: { create: jest.fn() },
@@ -22,6 +26,13 @@ const { startMessageWorker } = require('../../src/queues/messageQueue');
 const LID = '187654321098765@lid';
 const PN = '6591234567@s.whatsapp.net';
 const TENANT = { id: 'tenant-1' };
+
+describe('message worker options', () => {
+  it('runs with the configured concurrency', () => {
+    startMessageWorker();
+    expect(Worker.mock.calls.at(-1)[2]).toEqual(expect.objectContaining({ concurrency: 2 }));
+  });
+});
 
 function processor() {
   startMessageWorker();
@@ -77,5 +88,55 @@ describe('incoming-messages worker and the alternate JID', () => {
     const { remoteJidAlt, ...legacy } = job.data;
     await processor()({ data: legacy });
     expect(prisma.messageLog.create.mock.calls[0][0].data.remoteJidAlt).toBeNull();
+  });
+});
+
+// A message whose AI call fails every retry (Ollama down, timeouts) used to vanish:
+// no log row, so the owner never saw it. The worker's 'failed' event now logs it.
+describe('incoming-messages worker when a job fails', () => {
+  function failedHandler() {
+    startMessageWorker();
+    const worker = Worker.mock.results.at(-1).value;
+    return worker.on.mock.calls.find(([event]) => event === 'failed')[1];
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.messageLog.create.mockResolvedValue({ id: 'log-1' });
+  });
+
+  it('logs a message for review when its last attempt fails', async () => {
+    await failedHandler()({ ...job, attemptsMade: 3, opts: { attempts: 3 } }, new Error('Ollama down'));
+
+    expect(prisma.messageLog.create).toHaveBeenCalledTimes(1);
+    expect(prisma.messageLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenantId: 'tenant-1',
+        sessionId: 'session-1',
+        remoteJid: LID,
+        remoteJidAlt: PN,
+        rawText: 'hi',
+        status: 'FLAGGED_FOR_REVIEW',
+      }),
+    });
+  });
+
+  it('does not log while retries remain', async () => {
+    await failedHandler()({ ...job, attemptsMade: 1, opts: { attempts: 3 } }, new Error('Ollama down'));
+
+    expect(prisma.messageLog.create).not.toHaveBeenCalled();
+  });
+
+  it('never throws from the failed handler', async () => {
+    prisma.messageLog.create.mockRejectedValue(new Error('db down'));
+
+    await expect(
+      failedHandler()({ ...job, attemptsMade: 3, opts: { attempts: 3 } }, new Error('Ollama down')),
+    ).resolves.toBeUndefined();
+  });
+
+  it('ignores a failure event without a job', async () => {
+    await expect(failedHandler()(undefined, new Error('stalled'))).resolves.toBeUndefined();
+    expect(prisma.messageLog.create).not.toHaveBeenCalled();
   });
 });

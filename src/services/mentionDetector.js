@@ -2,8 +2,8 @@
  * Reduces a WhatsApp JID to the bare account identifier used for comparison.
  *
  * The same account appears in several shapes: the socket's own id carries a device
- * suffix ("6581077109:57@s.whatsapp.net"), mentions arrive as plain JIDs
- * ("6581077109@s.whatsapp.net"), and WhatsApp's newer LID addressing uses an opaque
+ * suffix ("6590000001:57@s.whatsapp.net"), mentions arrive as plain JIDs
+ * ("6590000001@s.whatsapp.net"), and WhatsApp's newer LID addressing uses an opaque
  * number on "@lid" instead of the phone number. Stripping the device suffix and the
  * domain leaves the one part that is stable across all of them.
  */

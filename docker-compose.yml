@@ -69,7 +69,7 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-gemma3:4b}"]
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3.5:4b}"]
     restart: "no"
 
   app:
@@ -87,7 +87,11 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/personal_agent?schema=public
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       OLLAMA_BASE_URL: http://ollama:11434
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-gemma3:4b}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      # Messages classified at once (1-20). Use 1 on a Raspberry Pi.
+      MESSAGE_WORKER_CONCURRENCY: ${MESSAGE_WORKER_CONCURRENCY:-5}
+      # Give up on one AI request after this many ms (1000-300000).
+      OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-300000}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
       PORT: 3000
       LOG_LEVEL: info

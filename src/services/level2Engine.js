@@ -1,6 +1,6 @@
 const prisma = require('../db/prisma');
 const logger = require('../config/logger');
-const { classifyWithOllama } = require('./ollamaClient');
+const { classifyWithOllama, modelSupportsImages } = require('./ollamaClient');
 
 /**
  * Level 2 Human-in-the-Loop Rule Engine.
@@ -11,10 +11,16 @@ const { classifyWithOllama } = require('./ollamaClient');
  */
 
 /**
- * @returns {{ source: 'RULE'|'LLM', action?: string, category?: string, forcedReply?: string,
+ * @returns {{ source: 'RULE'|'LLM'|'IMAGE_UNREADABLE', action?: string, category?: string, forcedReply?: string,
  *             ruleId?: string, classification?: object }}
  */
 async function runLevel2Engine({ tenantId, tenant, senderName, text, imageBase64 }) {
+  // A photo with no caption gives a text-only model nothing to classify: hand it to a
+  // human instead of letting the model guess from "(no text, image only)".
+  if (imageBase64 && !text && !(await modelSupportsImages())) {
+    return { source: 'IMAGE_UNREADABLE' };
+  }
+
   const ruleMatch = await matchCorrectionRule(tenantId, text);
   if (ruleMatch) {
     logger.info({ tenantId, ruleId: ruleMatch.id }, 'Level2: hard rule matched, bypassing LLM');

@@ -3,10 +3,11 @@ jest.mock('../src/db/prisma', () => ({
 }));
 jest.mock('../src/services/ollamaClient', () => ({
   classifyWithOllama: jest.fn(),
+  modelSupportsImages: jest.fn(),
 }));
 
 const prisma = require('../src/db/prisma');
-const { classifyWithOllama } = require('../src/services/ollamaClient');
+const { classifyWithOllama, modelSupportsImages } = require('../src/services/ollamaClient');
 const { runLevel2Engine } = require('../src/services/level2Engine');
 
 describe('Level 2 Rule Engine', () => {
@@ -35,6 +36,26 @@ describe('Level 2 Rule Engine', () => {
     expect(result.action).toBe('SKIP_REPLY');
     expect(result.ruleId).toBe('rule-1');
     expect(classifyWithOllama).not.toHaveBeenCalled();
+  });
+
+  it('flags a photo without a caption on a text-only model without calling the AI', async () => {
+    modelSupportsImages.mockResolvedValue(false);
+
+    const result = await runLevel2Engine({ tenantId: 'tenant-1', text: '', imageBase64: 'aW1n' });
+
+    expect(result).toEqual({ source: 'IMAGE_UNREADABLE' });
+    expect(classifyWithOllama).not.toHaveBeenCalled();
+    expect(prisma.correctionRule.findMany).not.toHaveBeenCalled();
+  });
+
+  it('still classifies a captionless photo when the model can read images', async () => {
+    modelSupportsImages.mockResolvedValue(true);
+    classifyWithOllama.mockResolvedValue({ isGreetingOrWish: false });
+
+    const result = await runLevel2Engine({ tenantId: 'tenant-1', text: '', imageBase64: 'aW1n' });
+
+    expect(result.source).toBe('LLM');
+    expect(classifyWithOllama).toHaveBeenCalled();
   });
 
   it('falls back to the LLM when no rule matches', async () => {

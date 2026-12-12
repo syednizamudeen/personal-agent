@@ -52,7 +52,8 @@ and Ollama-powered vision/text classification with humanized, anti-ban replies.
    This also pulls the Ollama model automatically the first time — see
    [How the model gets pulled](#how-the-model-gets-pulled) below. The `app`
    container won't start until that pull finishes, so first boot can take a
-   few minutes depending on your connection (~3GB download for `gemma3:4b`).
+   few minutes depending on your connection (~3.3 GB download for the default
+   `qwen3.5:4b`).
 
 3. Run database migrations:
 
@@ -99,7 +100,7 @@ ollama-pull:
   depends_on:
     ollama:
       condition: service_healthy
-  entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-gemma3:4b}"]
+  entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen3.5:4b}"]
   restart: "no"
 ```
 
@@ -442,7 +443,7 @@ questions about itself with the underlying model's name (asked "what is your
 name", it will happily reply "I'm Gemma, a large language model"). Set:
 
 - **Assistant name** — what it calls itself, e.g. `Aria`
-- **Replying on behalf of** — you or your business, e.g. `Nizam`
+- **Replying on behalf of** — you or your business, e.g. `Alex`
 - **About you / your business** — one line of context
 - **Extra instructions** — anything else, e.g. "always confirm the event date
   before quoting"
@@ -534,6 +535,48 @@ SMTP_PASS=""
 EMAIL_FROM="no-reply@yourdomain.com"
 ```
 
+## Choosing the model
+
+The default is `qwen3.5:4b` (~3.3 GB download, ~3.7 GB in memory). It was picked
+on 2026-12-12 by running the same 13 messages (greetings in English, Singlish,
+Malay, Tamil and Chinese; two questions; "what's your name?"; "are you a bot?";
+a forwarded chain; a photo) through six small models with a real tenant's
+settings:
+
+| Model | Right reply/skip decision (12 texts) | Other languages | Memory | Speed* |
+|---|---|---|---|---|
+| `gemma3:1b` | none: labelled everything forwarded, never replied | poor | 1.2 GB | 2.7 s |
+| `qwen2.5:3b` | 11/12 | weak, generic | 2.4 GB | 2.6 s |
+| `llama3.2:3b` | 12/12 | Chinese mixed with English (Malay, Tamil, Chinese aren't officially supported) | 2.9 GB | 2.9 s |
+| `qwen3.5:2b` | 10/12 | weak | 2.9 GB | 3.9 s |
+| `gemma3:4b` | 12/12 | good (Tamil sometimes answered in English) | 3.4 GB | 5.8 s |
+| **`qwen3.5:4b`** | **12/12** | **good, the only one to answer Tamil in Tamil; strong Chinese** | **3.7 GB** | **6.6 s** |
+
+\* Average per message on an Apple-silicon Mac in Docker (CPU only); a
+Raspberry Pi is several times slower.
+
+- A repeat test (the 12 text messages three times each, real app code) confirmed
+  the choice: both got 36/36 reply/skip decisions right; `qwen3.5:4b` answered
+  the Tamil greeting in Tamil 3/3 times and Chinese fully in Chinese 2/3, while
+  `gemma3:4b` never answered in Tamil (romanised, English or Malay instead) and
+  mixed English into every Chinese reply. `gemma3:4b` was steadier in tone and
+  invented less.
+- `qwen3.5:4b` "thinks" before answering by default (124 s a message instead
+  of 6.6 s). The app reads each model's capabilities from Ollama and sends
+  `think: false` to any model that lists `thinking`.
+- It also invents details a little more readily than `gemma3:4b` (an opening
+  time, an office address) — another reason to keep "greetings only" on.
+- `gemma3:4b` is the close alternative: slightly less memory and a little
+  faster, weaker in Tamil.
+- The app asks Ollama what the model can do (`/api/show`). On a text-only
+  model a photo's caption is still classified, and a photo with no caption is
+  logged **FLAGGED_FOR_REVIEW** without calling the AI. `qwen3.5:4b` reads
+  photos, which is slow on a small machine.
+
+To switch, set `OLLAMA_MODEL` in `.env` and run `docker compose up -d` — the
+`ollama-pull` service downloads it. Try a model with
+`POST /api/v1/dev/test-message` before relying on it.
+
 ## To-do list
 
 The single place to look for "what's next". Not built yet — check items off
@@ -557,6 +600,13 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
 - [ ] `GET /admin/system/health` checks Postgres/Redis connectivity, not just
       queue depth and Ollama reachability
 - [ ] Rate limiting on `/portal/login` and `/admin/login`
+- [ ] Official WhatsApp Business Platform (Cloud API) with "coexistence"
+      (number stays in the WhatsApp Business app) instead of Baileys — parked
+      2026-12-12; live on Baileys with a spare number meanwhile. Removes the
+      ban risk, but drops group chats, needs a public webhook, and Meta only
+      offers coexistence sign-up to approved Tech Providers / Solution
+      Partners, so it means either Meta approval or a paid provider
+      (360dialog, Twilio, …)
 - [ ] Tenant self-service settings: show the assistant persona/reply settings
       card in the tenant portal (today only a super-admin can change them),
       let the corrections card set a custom fixed reply, and add a review
@@ -612,7 +662,8 @@ in `CLAUDE.md` — run exactly **one** `app` container).
 3. **An SMTP account** (any provider: SES, Postmark, Mailgun, Google
    Workspace...) for password-reset and disconnect-alert emails. Optional, but
    without it nobody can reset a forgotten password.
-4. **A server**: 4+ vCPU, 16 GB RAM (the `gemma3:4b` model alone needs ~4 GB),
+4. **A server**: 4+ vCPU, 8 GB RAM at least (the default `qwen3.5:4b` takes
+   ~3.7 GB in memory; 16 GB is comfortable),
    **at least 60 GB disk** (images, the model and Docker build cache add up
    fast — a full disk stops Postgres from starting), Ubuntu 24.04 LTS or
    similar. A GPU is optional and makes replies faster.
@@ -657,7 +708,7 @@ in `CLAUDE.md` — run exactly **one** `app` container).
    | `APP_BASE_URL` | `https://assistant.example.com` — password-reset links use it |
    | `SESSION_COOKIE_SECURE` | `true` — only after HTTPS works (step 5) |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | from your SMTP provider |
-   | `OLLAMA_MODEL` | leave `gemma3:4b` unless you tested another model |
+   | `OLLAMA_MODEL` | leave `qwen3.5:4b` unless you tested another model (see "Choosing the model") |
 
    `DATABASE_URL` and `REDIS_URL` in `.env` are only used by `npm run dev`;
    Docker Compose builds its own from the passwords above.

@@ -2,19 +2,19 @@ const { baseId, mentionsMe, extractMentionedJids } = require('../../src/services
 
 // The socket's own id carries a device suffix; mentions never do. LID addressing gives
 // the same account a second, unrelated identifier. All three must compare equal.
-const USER = { id: '6581077109:57@s.whatsapp.net', lid: '208241522929689@lid' };
+const USER = { id: '6590000001:57@s.whatsapp.net', lid: '209999999999999@lid' };
 
 describe('baseId', () => {
   it('strips the device suffix from a socket id', () => {
-    expect(baseId('6581077109:57@s.whatsapp.net')).toBe('6581077109');
+    expect(baseId('6590000001:57@s.whatsapp.net')).toBe('6590000001');
   });
 
   it('strips the domain from a plain jid', () => {
-    expect(baseId('6581077109@s.whatsapp.net')).toBe('6581077109');
+    expect(baseId('6590000001@s.whatsapp.net')).toBe('6590000001');
   });
 
   it('handles lid addressing', () => {
-    expect(baseId('208241522929689@lid')).toBe('208241522929689');
+    expect(baseId('209999999999999@lid')).toBe('209999999999999');
   });
 
   it('returns null for non-strings', () => {
@@ -25,8 +25,8 @@ describe('baseId', () => {
 
 describe('extractMentionedJids', () => {
   it('reads mentions off a media caption, not just a text message', () => {
-    const message = { imageMessage: { contextInfo: { mentionedJid: ['6581077109@s.whatsapp.net'] } } };
-    expect(extractMentionedJids(message)).toEqual(['6581077109@s.whatsapp.net']);
+    const message = { imageMessage: { contextInfo: { mentionedJid: ['6590000001@s.whatsapp.net'] } } };
+    expect(extractMentionedJids(message)).toEqual(['6590000001@s.whatsapp.net']);
   });
 
   it('returns an empty array when there is no context', () => {
@@ -37,12 +37,12 @@ describe('extractMentionedJids', () => {
 
 describe('mentionsMe', () => {
   it('matches a mention of the phone-number jid despite the device suffix', () => {
-    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['6581077109@s.whatsapp.net'] } } };
+    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['6590000001@s.whatsapp.net'] } } };
     expect(mentionsMe(message, USER)).toBe(true);
   });
 
   it('matches a mention that uses lid addressing', () => {
-    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['208241522929689@lid'] } } };
+    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['209999999999999@lid'] } } };
     expect(mentionsMe(message, USER)).toBe(true);
   });
 
@@ -53,7 +53,7 @@ describe('mentionsMe', () => {
 
   it('treats a quoted reply to our own message as addressing us', () => {
     const message = {
-      extendedTextMessage: { contextInfo: { participant: '6581077109:12@s.whatsapp.net' } },
+      extendedTextMessage: { contextInfo: { participant: '6590000001:12@s.whatsapp.net' } },
     };
     expect(mentionsMe(message, USER)).toBe(true);
   });
@@ -63,7 +63,7 @@ describe('mentionsMe', () => {
   });
 
   it('is false when the socket has no identity yet', () => {
-    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['6581077109@s.whatsapp.net'] } } };
+    const message = { extendedTextMessage: { contextInfo: { mentionedJid: ['6590000001@s.whatsapp.net'] } } };
     expect(mentionsMe(message, undefined)).toBe(false);
   });
 });

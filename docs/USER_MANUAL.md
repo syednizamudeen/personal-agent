@@ -1,6 +1,6 @@
 # WhatsApp Assistant — User Manual
 
-Version 1.0 · 12 December 2026 · For business owners and platform administrators. No technical knowledge needed.
+Version 1.2 · 12 December 2026 · For business owners and platform administrators. No technical knowledge needed.
 
 ## Contents
 
@@ -148,7 +148,7 @@ These settings are changed by your administrator, not in the Tenant Portal:
 - whether it only answers greetings;
 - how often it may reply to the same person.
 
-Tell your administrator what you want, for example: "Call yourself Aria, say you're replying on behalf of Nizam, and mention we do BBQ catering in Singapore."
+Tell your administrator what you want, for example: "Call yourself Aria, say you're replying on behalf of Alex, and mention we do BBQ catering in Singapore."
 
 ### 2.8 Forgot your password
 
@@ -240,6 +240,11 @@ Usually not. Open **Recent Messages** and look at the status. Common reasons are
 - the person is blocked;
 - the AI wasn't confident enough (FLAGGED_FOR_REVIEW).
 
+**Why wasn't a photo answered?**
+The assistant looks at photos and their captions. With "greetings only" on, it answers only photos that are a greeting or a wish, such as a birthday card. Other photos appear in **Recent Messages** as SKIPPED. Photos take longer to handle than text, so a reply to one can take a few minutes.
+
+Some setups use a smaller AI that can't see pictures. There, a photo with no caption is never answered: it appears as FLAGGED_FOR_REVIEW so you can reply yourself.
+
 **I log in, the page flashes, and I'm back at the login screen.**
 Your password was accepted, but the site isn't set up correctly for secure logins. This is a server setting, not your password. Tell your administrator (technical detail for them: README, Going live, Troubleshooting).
 
@@ -270,4 +275,4 @@ Any automated replies carry some risk of WhatsApp restricting a number. The assi
 
 ## About this manual
 
-This manual describes the screens as they are in version 1.0. It is kept up to date with the product: whenever a screen, button or setting changes, the manual changes with it. Maintainers: edit `docs/USER_MANUAL.md` and run `npm run docs` to regenerate this Word file. Never edit the Word file directly.
+This manual describes the screens as they are in version 1.2. It is kept up to date with the product: whenever a screen, button or setting changes, the manual changes with it. Maintainers: edit `docs/USER_MANUAL.md` and run `npm run docs` to regenerate this Word file. Never edit the Word file directly.

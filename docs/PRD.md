@@ -1,6 +1,6 @@
 # WhatsApp Assistant — Product Requirements Document
 
-Version 1.0 · 12 December 2026 · Status: living document. It describes what is built today and what comes next.
+Version 1.3 · 12 December 2026 · Status: living document. It describes what is built today and what comes next.
 
 > **How this document is maintained:** `docs/PRD.md` is the source; `docs/PRD.docx` is generated from it with `npm run docs`. Every change that adds, removes or changes product behaviour updates this document in the same change:
 >
@@ -103,6 +103,7 @@ Status key: **Done**, shipped and tested · **Partial**, shipped with a known ga
 | FR-17 | A contact is recognised under both of its WhatsApp identities (phone-number ID and private "LID" ID) for limits and contact rules | Done |
 | FR-18 | Replies below a confidence threshold (0.6) are never sent; they are flagged for review | Done |
 | FR-19 | Every inbound message produces exactly one log entry with its outcome, including skipped ones | Done |
+| FR-19a | A photo without a caption is flagged for review, without calling the AI, when the configured model can't read images (the default model can't) | Done |
 
 ### 6.3 Assistant voice
 
@@ -172,11 +173,11 @@ Status key: **Done**, shipped and tested · **Partial**, shipped with a known ga
 
 | Type | Item | Mitigation / note |
 |---|---|---|
-| Risk | **Unofficial WhatsApp client.** The service uses Baileys, a reverse-engineered WhatsApp Web client, not the official Business API. This is against WhatsApp's terms of service, and numbers can be restricted or banned | Use dedicated numbers; keep conservative defaults (greetings only, rate limits, human-like timing); make tenants aware |
-| Risk | AI answers can be wrong | Confidence threshold, greetings-only default, correction rules, full message log |
+| Risk | **Unofficial WhatsApp client.** The service uses Baileys, a reverse-engineered WhatsApp Web client, not the official Business API. This is against WhatsApp's terms of service, and numbers can be restricted or banned | Go live on a spare number, not one the business can't afford to lose (decided 2026-12-12); keep conservative defaults (greetings only, rate limits, human-like timing); make tenants aware |
+| Risk | AI answers can be wrong; small local models sometimes reply in the wrong language or invent details | Confidence threshold, greetings-only default, correction rules, full message log. The default model (`qwen3.5:4b`) was chosen by comparing six models on the same messages |
 | Risk | Two auto-responders replying to each other | Burst limit (FR-15) |
 | Constraint | **Single application instance.** Each tenant's connection lives in one process's memory | Run exactly one `app` container. Scale-out design is sketched in `CLAUDE.md` |
-| Constraint | Runs on a single server with ~16 GB RAM for the local model | A GPU is optional and speeds up replies |
+| Constraint | Runs on a single server with at least 8 GB RAM; the default `qwen3.5:4b` model takes ~3.7 GB. A Raspberry Pi 4 8 GB works but replies slowly | A GPU is optional and speeds up replies |
 | Assumption | Each tenant has one WhatsApp number | One connection per tenant (FR-4) |
 | Assumption | SMTP is available for reset and alert emails | Email is best-effort; the system works without it, but without password resets |
 
@@ -205,6 +206,7 @@ Ordered by priority. The working checklist is the **To-do list** in `README.md`.
 | P2 | Audit logging of tenant actions | Today only administrator actions are audited |
 | P2 | Password reset signs out other sessions | Security hygiene |
 | P2 | Admin UI for super-admin accounts and cross-tenant messages (FR-57) | The API exists |
+| P3 | Move to the official WhatsApp Business Platform (Cloud API, coexistence) | Removes the ban risk. Costs: group chats are not supported, a public webhook is required, and Meta approval as a Tech Provider or a paid provider is needed. Parked 2026-12-12: going live on a spare number instead |
 | P3 | Horizontal scaling (sticky per-tenant routing) | Only needed beyond one server's capacity |
 
 ## 11. Open questions
@@ -219,3 +221,6 @@ Ordered by priority. The working checklist is the **To-do list** in `README.md`.
 | Version | Date | Change |
 |---|---|---|
 | 1.0 | 2026-12-12 | First PRD, capturing v1 as built. In this release: security hardening; WhatsApp library 7 upgrade (fixes six advisories, recognises contacts under both IDs); platform upgrades (Express 5, BullMQ 6, ioredis 6, Prisma 7); HTTPS proxy header fix for production logins; go-live checklist and user manual |
+| 1.1 | 2026-12-12 | Decision: stay on Baileys, using a spare number, rather than move to the official WhatsApp API now; official API added to the roadmap as P3 |
+| 1.2 | 2026-12-12 | Default AI model is now the smaller `gemma3:1b` (fits a Raspberry Pi). It cannot read photos, so captionless photos are flagged for review (FR-19a) |
+| 1.3 | 2026-12-12 | Default AI model set to `qwen3.5:4b` after comparing six small models on the same 13 messages: right on every reply/skip decision and the only one to answer Tamil in Tamil (`gemma3:1b` never auto-replied). FR-19a still applies to anyone who picks a text-only model |

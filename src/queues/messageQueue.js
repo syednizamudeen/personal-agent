@@ -2,6 +2,7 @@ const { Queue, Worker } = require('bullmq');
 const { createRedisConnection } = require('../config/redis');
 const prisma = require('../db/prisma');
 const logger = require('../config/logger');
+const { messageWorkerConcurrency } = require('../config/env');
 const { runLevel2Engine } = require('../services/level2Engine');
 const { resolveOutcome } = require('../services/replyGenerator');
 const { shouldSkip } = require('../services/messageFilter');
@@ -20,14 +21,44 @@ async function enqueueIncomingMessage(payload) {
   });
 }
 
+// The MessageLog fields that come straight from the queued message.
+function messageFields(data) {
+  return {
+    tenantId: data.tenantId,
+    sessionId: data.sessionId,
+    remoteJid: data.remoteJid,
+    // Absent on jobs queued before Baileys 7; null means "no alternate known".
+    remoteJidAlt: data.remoteJidAlt || null,
+    senderName: data.senderName,
+    mentionsMe: Boolean(data.mentionsMe),
+    messageType: data.messageType,
+    rawText: data.text,
+    mediaBase64: data.messageType === 'image' ? data.mediaBase64 : null,
+  };
+}
+
+/**
+ * Runs when a job throws. Once its last retry has failed (Ollama down, a timeout),
+ * the message is logged FLAGGED_FOR_REVIEW so the owner still sees it. This runs in
+ * an event listener, where a thrown error would crash the whole process, so it never
+ * throws.
+ */
+async function logFinalFailure(job, err) {
+  try {
+    if (!job || job.attemptsMade < (job.opts?.attempts ?? 1)) return;
+    logger.error({ tenantId: job.data.tenantId, err: err?.message }, 'Message failed every attempt; flagged for review');
+    await prisma.messageLog.create({ data: { ...messageFields(job.data), status: 'FLAGGED_FOR_REVIEW' } });
+  } catch (logErr) {
+    logger.error({ err: logErr.message }, 'Could not log a failed message');
+  }
+}
+
 function startMessageWorker() {
-  return new Worker(
+  const worker = new Worker(
     QUEUE_NAME,
     async (job) => {
-      const { tenantId, sessionId, remoteJid, senderName, mentionsMe, messageType, text, mediaBase64, messageKey } =
-        job.data;
-      // Absent on jobs queued before Baileys 7; null means "no alternate known".
-      const remoteJidAlt = job.data.remoteJidAlt || null;
+      const { tenantId, remoteJid, senderName, mentionsMe, text, mediaBase64, messageKey } = job.data;
+      const { remoteJidAlt } = messageFields(job.data);
 
       const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
       if (!tenant) {
@@ -38,20 +69,7 @@ function startMessageWorker() {
       const skipReason = await shouldSkip(tenant, remoteJid, { mentionsMe, remoteJidAlt });
       if (skipReason) {
         logger.info({ tenantId, remoteJid, skipReason }, 'Message skipped before classification');
-        await prisma.messageLog.create({
-          data: {
-            tenantId,
-            sessionId,
-            remoteJid,
-            remoteJidAlt,
-            senderName,
-            mentionsMe: Boolean(mentionsMe),
-            messageType,
-            rawText: text,
-            mediaBase64: messageType === 'image' ? mediaBase64 : null,
-            status: 'SKIPPED',
-          },
-        });
+        await prisma.messageLog.create({ data: { ...messageFields(job.data), status: 'SKIPPED' } });
         return;
       }
 
@@ -67,15 +85,7 @@ function startMessageWorker() {
 
       const log = await prisma.messageLog.create({
         data: {
-          tenantId,
-          sessionId,
-          remoteJid,
-          remoteJidAlt,
-          senderName,
-          mentionsMe: Boolean(mentionsMe),
-          messageType,
-          rawText: text,
-          mediaBase64: messageType === 'image' ? mediaBase64 : null,
+          ...messageFields(job.data),
           isGreetingOrWish: classification.isGreetingOrWish ?? null,
           isForwardedContent: classification.isForwardedContent ?? null,
           confidenceScore: classification.confidenceScore ?? null,
@@ -97,8 +107,10 @@ function startMessageWorker() {
         });
       }
     },
-    { connection: createRedisConnection(), concurrency: 5 }
+    { connection: createRedisConnection(), concurrency: messageWorkerConcurrency }
   );
+  worker.on('failed', logFinalFailure);
+  return worker;
 }
 
 module.exports = { messageQueue, enqueueIncomingMessage, startMessageWorker };

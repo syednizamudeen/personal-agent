@@ -82,7 +82,7 @@ export function AssistantSettingsCard({ tenant, basePath, queryKey }: Props) {
           </label>
           <Input
             id="ownerName"
-            placeholder="e.g. Nizam"
+            placeholder="e.g. Alex"
             value={valueOf('ownerName')}
             onChange={(e) => set('ownerName', e.target.value)}
           />

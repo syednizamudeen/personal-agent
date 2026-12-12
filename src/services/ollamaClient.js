@@ -56,6 +56,45 @@ function buildSystemPrompt(tenant = {}, senderName) {
   ].join('\n');
 }
 
+// model name -> its capability list from Ollama. Only real answers are cached, so an
+// Ollama that is still starting up is asked again next time.
+const capabilityCache = new Map();
+// A metadata call: if Ollama can't answer it this fast, it is stuck, and waiting the
+// full generate timeout would hold the only worker slot on a small machine.
+const SHOW_TIMEOUT_MS = 10000;
+
+/**
+ * The configured model's capabilities as Ollama reports them (e.g. "completion",
+ * "vision", "thinking"). Any failure answers [] so callers fall back to the safe
+ * choice: no images, no extra flags.
+ */
+async function modelCapabilities() {
+  if (capabilityCache.has(ollama.model)) return capabilityCache.get(ollama.model);
+  try {
+    const res = await fetch(`${ollama.baseUrl}/api/show`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: ollama.model }),
+      signal: AbortSignal.timeout(SHOW_TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const { capabilities = [] } = await res.json();
+    capabilityCache.set(ollama.model, capabilities);
+    return capabilities;
+  } catch (err) {
+    logger.warn({ err: err.message }, 'Could not read Ollama model capabilities');
+    return [];
+  }
+}
+
+/**
+ * Whether the configured model can read images. Text-only models (e.g. gemma3:1b)
+ * reject or ignore images, so the caller must not send them.
+ */
+async function modelSupportsImages() {
+  return (await modelCapabilities()).includes('vision');
+}
+
 /**
  * Calls Ollama in JSON mode with the given text/image payload and returns the
  * parsed classification object.
@@ -68,7 +107,13 @@ async function classifyWithOllama({ text, imageBase64, tenant, senderName }) {
     format: 'json',
     stream: false,
   };
-  if (imageBase64) {
+  const capabilities = await modelCapabilities();
+  // Thinking models (e.g. qwen3.5) reason before answering unless told not to:
+  // ~20x slower in testing, for the same short reply. Never sent to other models.
+  if (capabilities.includes('thinking')) {
+    payload.think = false;
+  }
+  if (imageBase64 && capabilities.includes('vision')) {
     payload.images = [imageBase64];
   }
 
@@ -76,6 +121,9 @@ async function classifyWithOllama({ text, imageBase64, tenant, senderName }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    // A hung model must fail the job (and let BullMQ retry) rather than hold a
+    // worker slot forever.
+    signal: AbortSignal.timeout(ollama.timeoutMs),
   });
 
   if (!res.ok) {
@@ -98,4 +146,4 @@ async function classifyWithOllama({ text, imageBase64, tenant, senderName }) {
   }
 }
 
-module.exports = { classifyWithOllama, buildSystemPrompt };
+module.exports = { classifyWithOllama, buildSystemPrompt, modelSupportsImages };

@@ -6,7 +6,7 @@ const { buildSystemPrompt } = require('../../src/services/ollamaClient');
 describe('buildSystemPrompt', () => {
   const TENANT = {
     assistantName: 'Aria',
-    ownerName: 'Nizam',
+    ownerName: 'Alex',
     businessInfo: 'Runs a BBQ catering business in Singapore.',
     personaInstructions: 'Always confirm the event date before quoting.',
   };
@@ -14,7 +14,7 @@ describe('buildSystemPrompt', () => {
   it('states the assistant identity and who it represents', () => {
     const prompt = buildSystemPrompt(TENANT, 'Sarah');
     expect(prompt).toContain('You are Aria');
-    expect(prompt).toContain('on behalf of Nizam');
+    expect(prompt).toContain('on behalf of Alex');
     expect(prompt).toContain('Runs a BBQ catering business in Singapore.');
     expect(prompt).toContain('Always confirm the event date before quoting.');
   });
@@ -44,9 +44,9 @@ describe('buildSystemPrompt', () => {
   });
 
   it('falls back to the owner name when no assistant name is set', () => {
-    const prompt = buildSystemPrompt({ ownerName: 'Nizam' }, null);
-    expect(prompt).toContain('on behalf of Nizam');
-    expect(prompt).toMatch(/If asked your name, answer "Nizam"/);
+    const prompt = buildSystemPrompt({ ownerName: 'Alex' }, null);
+    expect(prompt).toContain('on behalf of Alex');
+    expect(prompt).toMatch(/If asked your name, answer "Alex"/);
   });
 
   it('always includes the JSON schema the parser depends on', () => {
