@@ -10,6 +10,8 @@ RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY prisma ./prisma
+# Prisma 7 reads its schema/migrations paths and datasource from this file.
+COPY prisma.config.js ./
 RUN npx prisma generate
 
 FROM node:24-slim AS runner

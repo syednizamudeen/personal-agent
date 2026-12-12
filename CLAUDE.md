@@ -2,6 +2,53 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Working agreement — read this first, on every machine
+
+These are the project owner's standing instructions. They live here, in the repo, on
+purpose: Claude's own memory is per-laptop, and this file is the one thing every
+clone of the repo carries. Anything that must be remembered across machines goes in
+this file (or the docs it points to), never only in local memory.
+
+**Git.** Work on the currently checked-out branch; never create or switch branches
+unless asked. Never commit, push or force-push without explicit permission — the
+owner tests locally (Docker stack, browser) and commits and pushes themselves. Before
+starting, run `git status` and note what is already modified or untracked; never
+stash, reset, checkout, clean or overwrite those changes, and say so before editing a
+file that already had uncommitted changes. Never touch `.env` or other secrets
+without asking. When a piece of work is done, list the changed files as
+Added / Modified / Deleted (separately from files that were already dirty) and give
+a commit message in a plain code block: imperative subject of at most 72 characters,
+a blank line, then "- " body lines; no markdown, emojis or co-author lines.
+
+**How to work.** Plan before building and confirm the approach when a change touches
+more than ~3 files or the scope is ambiguous. Minimum code that solves the problem.
+Flag uncertainty instead of picking silently; surface tradeoffs.
+
+**Test-driven development, always.** Every behaviour change or bug fix starts with a
+failing test that is run and seen to fail for the right reason, then the minimum code
+to pass it, then the full suite (`npm test`). The suite mocks Postgres/Redis/Ollama,
+so after upgrading anything that talks to them, also run the real-service smoke
+tests in `scripts/smoke/` (see "Testing" below).
+
+**Every change updates its documents in the same change — not at the end:**
+
+| If the change... | update |
+|---|---|
+| changes how the app is built, run, configured or deployed | `README.md` (incl. "Going live") and this file |
+| adds, renames or removes an API route, or changes a request body | `postman/` collection + environment (see "Postman collection") |
+| changes product behaviour or a requirement | `docs/PRD.md` — requirement, Status column, and a Change log line |
+| changes anything a user sees or does (screen, button, setting, message) | `docs/USER_MANUAL.md` |
+| builds, parks or discovers a feature or chore | the "To-do list" in `README.md` (check off / add) |
+
+After editing `docs/*.md`, run `npm run docs` to regenerate the matching `.docx`
+files (`scripts/docs/build-docx.js`) and keep both. The Markdown is the source of
+truth; never hand-edit the `.docx`. Plain-language rule for the user manual: its
+readers are non-technical business owners — no jargon, exact on-screen labels in
+bold, numbered steps.
+
+**Dependencies.** Follow the release cooldown and supply-chain checks in
+"Dependency upgrade plan" for every install, not only big upgrades.
+
 ## Commands
 
 ```bash
@@ -13,6 +60,9 @@ npm run prisma:generate        # regenerate Prisma client after schema.prisma ch
 npm run prisma:migrate         # create/apply a migration in dev
 docker compose up -d --build   # start postgres, redis, ollama, and the app together (also auto-pulls the ollama model via the one-shot ollama-pull service; app waits on it)
 docker compose exec app npx prisma migrate deploy  # apply migrations against the compose stack
+npm run docs                   # regenerate docs/PRD.docx and docs/USER_MANUAL.docx from their .md sources
+node scripts/smoke/redis-smoke.js     # real-Redis smoke test (needs a throwaway redis:7, see file header)
+node scripts/smoke/postgres-smoke.js  # real-Postgres smoke test (needs a throwaway postgres:16, see file header)
 ```
 
 There is no lint script configured.
@@ -41,7 +91,7 @@ This is a single Express process (`src/server.js`) that also boots two in-proces
 
 **Module load order / circular-require note:** `messageQueue.js` requires `replyQueue.js` requires `baileysManager.js`. `baileysManager.js` therefore requires `../queues/messageQueue` *lazily* (inside a function, see `getMessageQueue()`) rather than at top-level, to avoid a circular-require deadlock. Keep this lazy-require pattern if you add more cross-references between queues and `baileysManager.js`.
 
-**Testing:** `tests/level2Engine.test.js` mocks `src/db/prisma` and `src/services/ollamaClient` directly (`jest.mock`) rather than hitting a real database or Ollama instance — no test DB/Redis/Ollama setup is required to run `npm test`. `tests/queues/messageQueue.test.js` tests the incoming-messages worker the same way: it mocks `bullmq`'s `Worker` and pulls the processor function out of `Worker.mock.calls`. Because everything is mocked, a green suite says nothing about real Baileys/Prisma/Redis behavior — dependency upgrades of those need a live `docker compose` smoke test.
+**Testing:** `tests/level2Engine.test.js` mocks `src/db/prisma` and `src/services/ollamaClient` directly (`jest.mock`) rather than hitting a real database or Ollama instance — no test DB/Redis/Ollama setup is required to run `npm test`. `tests/queues/messageQueue.test.js` tests the incoming-messages worker the same way: it mocks `bullmq`'s `Worker` and pulls the processor function out of `Worker.mock.calls`. Because everything is mocked, a green suite says nothing about real Baileys/Prisma/Redis behavior — dependency upgrades of those need a real-service smoke test: `scripts/smoke/redis-smoke.js` and `scripts/smoke/postgres-smoke.js` run the real code against throwaway `redis:7`/`postgres:16` containers (usage in each file's header — never point them at a real database), and a live WhatsApp session still needs `docker compose`.
 
 **`web/nginx.conf` must send `no-cache` for `index.html` and `immutable` for `/assets/`.** Vite fingerprints asset filenames, so those can cache forever, but `index.html` is the one URL that never changes — with no cache header the browser reuses a stale copy after a deploy and keeps rendering the *previous* release while the server already serves the new one. This looked exactly like "the rebuild didn't work": the new bundle was present and served, and the page still showed old UI. If a UI change appears missing, check the bundle hash the served `index.html` references before assuming the build failed.
 
@@ -93,9 +143,9 @@ The original `x-api-key`-based API (`src/routes/api.js`, `requireTenant` middlew
 
 **`Tenant.loginEmail` write path:** `PATCH /admin/tenants/:id` (`updateTenant` in `adminTenantController.js`) accepts `loginEmail` in the request body. Editable from the admin UI on `TenantDetail.tsx`. (An earlier version of this codebase shipped without this — `createTenant`/`updateTenant` silently ignored `loginEmail`, so `send-password-reset` always 400'd on a fresh tenant, and no UI could set it either. Fixed in `fb30e44`/`5645f95`.)
 
-**Async routes are wrapped in a shared error handler.** `src/middleware/asyncHandler.js` (`(fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)`) wraps every handler in `src/routes/api.js`, `portal.js`, `admin.js`, and the auth controllers, so a rejected promise (a Prisma error, a bad Prisma unique-constraint hit, etc.) reaches the global error middleware in `src/app.js` as a clean 500 instead of becoming an unhandled promise rejection. `src/server.js` also installs a log-only `process.on('unhandledRejection', ...)` as defense in depth — this previously would have crashed the process (Node's default behavior); now it logs and the process stays up. If you add a new async route anywhere, wrap it in `asyncHandler` — this codebase has now hit the unwrapped-async-rejection bug class twice (once in `baileysManager.js`'s `connection.update`, once across the newer portal/admin routes before this fix).
+**Async routes are wrapped in a shared error handler** (kept after the Express 5 upgrade, which also forwards async rejections natively — belt and braces). `src/middleware/asyncHandler.js` (`(fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)`) wraps every handler in `src/routes/api.js`, `portal.js`, `admin.js`, and the auth controllers, so a rejected promise (a Prisma error, a bad Prisma unique-constraint hit, etc.) reaches the global error middleware in `src/app.js` as a clean 500 instead of becoming an unhandled promise rejection. `src/server.js` also installs a log-only `process.on('unhandledRejection', ...)` as defense in depth — this previously would have crashed the process (Node's default behavior); now it logs and the process stays up. If you add a new async route anywhere, wrap it in `asyncHandler` — this codebase has now hit the unwrapped-async-rejection bug class twice (once in `baileysManager.js`'s `connection.update`, once across the newer portal/admin routes before this fix).
 
-**Session cookie `secure` flag comes from `SESSION_COOKIE_SECURE`, never from `NODE_ENV`.** The Dockerfile pins `ENV NODE_ENV=production`, so deriving `cookie.secure` from `NODE_ENV` (the original implementation) turned it on for *local* Docker runs too. `express-session` then silently declines to emit a `Secure` cookie over a non-TLS connection — login returned `200 OK` with **no `Set-Cookie` header at all**, so the SPA bounced straight back to the login screen and looked exactly like a wrong password. `src/config/env.js` now exposes `sessionCookieSecure` (`SESSION_COOKIE_SECURE === 'true'`, default false), `createSessionMiddleware(store, { secure })` takes it, and `createApp({ cookieSecure })` can override it for tests. `src/app.js` sets `trust proxy` and `web/nginx.conf` forwards `X-Forwarded-Proto` so the flag works correctly once TLS terminates at the proxy. The `session cookie emission` block in `tests/server.integration.test.js` guards all three states (no-secure/HTTP, secure/HTTP, secure/forwarded-HTTPS) — the original suite only ever asserted status codes and never inspected `Set-Cookie`, which is why 90 green tests missed this.
+**Session cookie `secure` flag comes from `SESSION_COOKIE_SECURE`, never from `NODE_ENV`.** The Dockerfile pins `ENV NODE_ENV=production`, so deriving `cookie.secure` from `NODE_ENV` (the original implementation) turned it on for *local* Docker runs too. `express-session` then silently declines to emit a `Secure` cookie over a non-TLS connection — login returned `200 OK` with **no `Set-Cookie` header at all**, so the SPA bounced straight back to the login screen and looked exactly like a wrong password. `src/config/env.js` now exposes `sessionCookieSecure` (`SESSION_COOKIE_SECURE === 'true'`, default false), `createSessionMiddleware(store, { secure })` takes it, and `createApp({ cookieSecure })` can override it for tests. `src/app.js` sets `trust proxy` and `web/nginx.conf` forwards `X-Forwarded-Proto` so the flag works correctly once TLS terminates at the proxy. **`web/nginx.conf` passes an incoming `X-Forwarded-Proto` through (a `map` falling back to `$scheme`), never plain `$scheme`:** in production TLS terminates at a proxy *in front of* the web container (Caddy, a load balancer), so the web container itself only ever sees HTTP — `$scheme` overwrote the outer proxy's `https` with `http`, and with `SESSION_COOKIE_SECURE=true` the app refused to set the login cookie (found while writing the README go-live steps, 2026-12-12; verified with real nginx). The `session cookie emission` block in `tests/server.integration.test.js` guards all three states (no-secure/HTTP, secure/HTTP, secure/forwarded-HTTPS) — the original suite only ever asserted status codes and never inspected `Set-Cookie`, which is why 90 green tests missed this.
 
 **Password-reset/verification links use `APP_BASE_URL`, never `req.headers.origin`.** All three reset-email call sites (`portalAuthController.js`, `adminAuthController.js`, `adminTenantController.js`) build the link from the `APP_BASE_URL` env var (required, set in `.env`/`docker-compose.yml`), not the request's `Origin` header — an attacker-controlled `Origin` header could otherwise redirect a real, valid reset token to an attacker's domain. Don't reintroduce `req.headers.origin` here.
 
@@ -103,7 +153,7 @@ The original `x-api-key`-based API (`src/routes/api.js`, `requireTenant` middlew
 
 **Route-mount order matters: portal/admin must be mounted before the generic `/api/v1` api-key router.** `src/routes/api.js` has a path-less `router.use(requireTenant)` that matches *every* path reaching that router — including `/portal/login` or `/admin/login` if `apiRoutes` were mounted first, since Express only strips the `/api/v1` prefix before handing the rest of the path to whichever router is checked. `src/app.js` mounts `portalRoutes`/`adminRoutes` (more specific paths) before the generic `apiRoutes`. Getting this order wrong 401s every portal/admin request while all existing tests still pass, because every route-level test mounts its own isolated router rather than the real composed app — `tests/server.integration.test.js` is the one test that actually catches this; keep it passing if you touch mount order.
 
-**Standing documentation requirement:** the user has explicitly asked that `README.md` and this `CLAUDE.md` be kept up to date whenever new features are built, now and in the future — not just at the end of a big task. Update both as part of implementing any feature, not as an afterthought.
+**Standing documentation requirement:** see "Working agreement" at the top of this file — README, this file, the Postman collection, `docs/PRD.md` and `docs/USER_MANUAL.md` are all updated in the same change as the code.
 
 ## Baileys `browser` label is per-tenant, not the library default
 
@@ -132,8 +182,9 @@ the assistant auto-replied broadly in a group chat (confirmed live in
 to greetings/wishes (`isGreetingOrWish`, classified per-message — see
 `replyGenerator.resolveOutcome`) and everything else lands in `SKIPPED` for a
 human to handle, regardless of `groupReplyMode`/`replyToDirect`/rate-limit
-settings. An operator has to explicitly turn this off (portal or admin
-`AssistantSettingsCard`) to get broader auto-replies — the narrowest-safe
+settings. An operator has to explicitly turn this off (admin portal's
+`AssistantSettingsCard` on `TenantDetail` — the tenant portal has no settings screen,
+see the Phase 2 backlog) to get broader auto-replies — the narrowest-safe
 default is now the out-of-the-box behavior, not an opt-in.
 
 ## Dev test-message endpoint
@@ -271,30 +322,57 @@ worm's fingerprint) and newly appearing `hasInstallScript`, and run
    adds `@parcel/watcher` (via `jest-haste-map`), whose install script only
    compiles from source when no prebuilt binary matches. The three oxlint
    warnings in `web/src/lib/authContext.tsx` predate this bump.
+3. **Express 5.3** — the only breaking change hitting this code: Express 5 leaves
+   `req.body` `undefined` (Express 4 always set `{}`) when no parser ran — a POST
+   with no body or a non-JSON `Content-Type`. 19 handlers destructure `req.body`
+   directly, so those requests became 500s. Fixed once in `createApp()` with a
+   `req.body ??= {}` middleware right after `express.json()`, restoring the
+   Express 4 contract for every route (including future ones) instead of guarding
+   each handler; `server.integration.test.js` ("requests without a JSON body")
+   guards it. **Isolated router tests that build their own `express()` app do not
+   get this shim** — if one starts sending body-less requests, add it there too.
+   No `*`/`?`/regex route paths, removed methods or `req.query` writes exist, so
+   path-to-regexp v8 and the other Express 5 changes are non-issues.
+   `asyncHandler` is now redundant (Express 5 forwards rejected promises to the
+   error middleware itself) but was kept: it is harmless and its tests document
+   the contract.
 
-**Still to do, in order:**
+4. **BullMQ 6.7, then ioredis 6.1** — BullMQ 6 stops bundling ioredis (optional
+   peer `>=5`) and removes nothing used here; no code change. ioredis 6 defaults to
+   RESP3, which BullMQ had not certified as of 2026-12-11, so
+   `createRedisConnection()` passes `protocol: 2` — the exact protocol ioredis 5
+   spoke (`tests/config/redis.test.js` guards it; drop it once BullMQ certifies
+   RESP3). connect-redis stays on 6 (see above). Verified against a real `redis:7`
+   with `scripts/smoke/redis-smoke.js`: queue round trip, `getJobCounts`, session
+   store set/get/touch/destroy, Baileys auth state round trip.
+5. **Prisma 7.10.1** — **pinned explicitly**: the `prisma` CLI's npm `latest` tag
+   is an `8.0.0-rc`, so `npx prisma` / `npm i prisma@latest` would install a
+   release candidate. v7 has no built-in query engine: `src/db/prisma.js` passes
+   `new PrismaPg({ connectionString: databaseUrl })` (`@prisma/adapter-pg` + `pg`)
+   as the client's `adapter` (`tests/db/prisma.test.js`). The datasource URL moved
+   out of `schema.prisma` into the root `prisma.config.js` (CommonJS; loads `.env`
+   itself because the v7 CLI no longer does; reads `process.env`, not `env()`,
+   which throws when `DATABASE_URL` is unset during the Docker `prisma generate`).
+   The Dockerfile builder stage copies `prisma.config.js`; the runner gets it via
+   `COPY . .`, so `docker compose exec app npx prisma migrate deploy` still works.
+   `prisma` is installed in the production image anyway — `@prisma/client` 7
+   declares it an optional peer, so `npm ci --omit=dev` keeps it (same as on 5).
+   **`effect` override:** the v7 CLI's `@prisma/config` pins `effect@3.20.0`, hit by
+   a high-severity ReDoS (GHSA-7589-6fvf-x4pw, fixed 3.22.1). `package.json`
+   `overrides` forces `^3.22.1` under `@prisma/config` only; npm's own suggested
+   fix was downgrading Prisma to 6.12. `effect` is CLI-only — the app never loads
+   it. Remove the override once a Prisma release ships the fixed version.
+   Keep the openssl installs (the schema engine still uses them). Verified against
+   a real Postgres 16 with `scripts/smoke/postgres-smoke.js` after
+   `prisma migrate deploy` of every migration and a drift check
+   (`prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma`
+   → no difference): either-JID rate limit and BLOCK queries, `remoteJidAlt`
+   persistence, `AuditLog` plain-`null` `Json?` writes, `updateMany` count 0, and
+   the `P2002`/`P2025` codes the controllers branch on.
 
-3. **Express 5** — the only breaking change hitting this code: `req.body` is
-   `undefined` (not `{}`) when no body parser ran, so `const { x } = req.body` in
-   ~8 controllers turns a body-less POST into a 500. Guard with `req.body ?? {}`.
-   No `*`/`?`/regex route paths, so path-to-regexp v8 is a non-issue;
-   `asyncHandler` becomes redundant (Express 5 forwards async errors) but harmless.
-4. **BullMQ 6, then ioredis 6** — BullMQ 6 stops bundling ioredis (optional peer
-   `>=5`), removes nothing used here. ioredis 6 defaults to RESP3; BullMQ had not
-   certified RESP3 as of 2026-12-11, so add `protocol: 2` in
-   `createRedisConnection()`. Keep connect-redis on 6 (see above).
-5. **Prisma 7.10.1** — **pin it explicitly**: the `prisma` CLI's npm `latest` tag
-   is an `8.0.0-rc`, so `npx prisma` / `npm i prisma@latest` installs a release
-   candidate. v7 requires a driver adapter (`@prisma/adapter-pg` + `pg`, passed to
-   `new PrismaClient({ adapter })` in `src/db/prisma.js`), moves the datasource URL
-   out of `schema.prisma` into a root `prisma.config.js` (read `process.env`, not
-   `env()`, which throws when `DATABASE_URL` is unset during the Docker
-   `prisma generate`), no longer auto-loads `.env` in the CLI, and needs the config
-   file copied in the Dockerfile builder stage. `prisma-client-js` still works in 7
-   (deprecated). Keep the openssl installs (the migration engine still needs
-   them). Migrations are unaffected. Smoke-test against a real DB, including
-   `AuditLog` writes — `auditService` passes plain `null` to `Json?` columns,
-   which the mocks hide.
+**All five phases are done.** Not verified: a full `docker compose build` and a
+live WhatsApp session on the upgraded stack (the Docker VM's disk was full on
+2026-12-12, so images could not be built). Do that before deploying.
 
 ## Postman collection
 
@@ -305,7 +383,7 @@ folder mirroring the list directly below — one placeholder request per
 backlog item, so a developer opening Postman sees both what exists and what's
 coming. **Update this collection in the same change whenever a route is
 added, renamed, or removed** — same standing rule as README/CLAUDE.md below.
-Import instructions are in `README.md`'s "Postman collection" section.
+Import instructions are in `README.md`'s "Postman collection" section. `GET /health` uses a separate `{{appUrl}}` variable (port 3000): it sits outside `/api/v1`, and the web container's nginx proxies only `/api/*`. To check the collection against the routes actually mounted, walk the routers' `stack` from `createApp()` and diff against the collection's request URLs (done 2026-12-12: 50 of 50 covered).
 
 ## Phase 2 backlog (admin/tenant portal)
 
@@ -319,4 +397,5 @@ Deliberately parked after the final whole-branch review of the portal work — r
 - **No admin UI for cross-tenant messages/corrections, or for managing super-admin accounts.** The backend endpoints exist (`GET /admin/tenants/:id/messages`, `.../corrections`, `GET/POST /admin/super-admins`) but have no frontend consumer.
 - **`GET /admin/system/health` doesn't check Postgres/Redis connectivity**, only BullMQ queue depth and Ollama reachability.
 - **No rate limiting on `/portal/login` or `/admin/login`.** Unlimited bcrypt attempts against either login endpoint.
+- **Tenants can't edit their own assistant settings.** `AssistantSettingsCard` (persona, `greetingsOnly`, group/direct reply, contact policy, burst limit) is only rendered on the admin `TenantDetail` page, and `src/routes/portal.js` has no settings route — so every persona tweak goes through a super-admin. Needs a `PATCH /portal/settings` (reusing the admin field whitelist, minus `status`/`loginEmail`/`rateLimitMinutes` unless decided otherwise) plus the card on `PortalDashboard`. Also: the corrections card can't set a custom `forcedReply` (FORCE_GREETING always sends "Thank you for your message!") and there is no review-queue UI for `FLAGGED_FOR_REVIEW` messages.
 - **Minor, lower priority:** duplicate `loginEmail` on `PATCH /admin/tenants/:id` surfaces as a generic 500 rather than a clean 409; `TenantDetail`'s suspend/reactivate mutation doesn't invalidate the tenant-list query key (brief staleness); both `PortalAuthProvider`/`AdminAuthProvider` fire their `/me` check unconditionally on every page load regardless of route.

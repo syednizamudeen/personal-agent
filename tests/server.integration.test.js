@@ -211,6 +211,26 @@ describe('composed app route mount order', () => {
     });
   });
 
+  // Express 5 leaves req.body undefined when no parser ran (Express 4 always set {}), and
+  // 19 handlers destructure req.body directly — a body-less or non-JSON POST would throw
+  // and surface as a 500 instead of the handler's own 4xx.
+  describe('requests without a JSON body', () => {
+    it('answers a body-less login with 401, not a 500', async () => {
+      prisma.tenant.findUnique.mockResolvedValue(null);
+      const res = await request(buildApp()).post('/api/v1/portal/login');
+      expect(res.status).toBe(401);
+    });
+
+    it('answers a non-JSON login with 401, not a 500', async () => {
+      prisma.superAdmin.findUnique.mockResolvedValue(null);
+      const res = await request(buildApp())
+        .post('/api/v1/admin/login')
+        .set('Content-Type', 'text/plain')
+        .send('email=x&password=y');
+      expect(res.status).toBe(401);
+    });
+  });
+
   it('serves /health', async () => {
     const res = await request(buildApp()).get('/health');
     expect(res.status).toBe(200);

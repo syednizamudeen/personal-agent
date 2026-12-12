@@ -193,6 +193,20 @@ npm test
 `tests/level2Engine.test.js` mocks Prisma and the Ollama client to verify that
 a matching `CorrectionRule` always bypasses the LLM call.
 
+The Jest suite mocks Postgres, Redis and Ollama, so it needs no running
+services — and it cannot catch a dependency upgrade that breaks against the real
+thing. After upgrading Prisma, `pg`, BullMQ, ioredis, connect-redis or Baileys,
+also run the real-service smoke tests in `scripts/smoke/` against throwaway
+containers (exact commands are in each file's header):
+
+- `scripts/smoke/redis-smoke.js` — BullMQ job round trip, the portal session
+  store, and WhatsApp auth state against a real `redis:7`.
+- `scripts/smoke/postgres-smoke.js` — Prisma through the `pg` adapter after
+  `prisma migrate deploy`: contact matching, audit-log writes and the database
+  error codes the code relies on, against a real `postgres:16`.
+
+Never point either one at a real database: they create test rows.
+
 ## Onboarding a tenant
 
 A "tenant" is one onboarded account on this platform — it can represent a
@@ -517,11 +531,14 @@ SMTP_PASS=""
 EMAIL_FROM="no-reply@yourdomain.com"
 ```
 
-## Roadmap / planned work
+## To-do list
 
-Not built yet — tracked here so it's visible without digging through
-`CLAUDE.md`. Check items off as they land; see the "Phase 2 backlog" section
-of `CLAUDE.md` for full design detail on each.
+The single place to look for "what's next". Not built yet — check items off
+(or delete them) in the same change that builds them, and add anything new you
+decide to park. The "Phase 2 backlog" section of `CLAUDE.md` has full design
+detail for each feature item; the product view is in `docs/PRD.docx`.
+
+### Next features
 
 - [ ] Horizontal scaling: sticky per-tenant routing so `outgoing-replies-queue`
       jobs always reach the app instance holding that tenant's live Baileys
@@ -537,10 +554,219 @@ of `CLAUDE.md` for full design detail on each.
 - [ ] `GET /admin/system/health` checks Postgres/Redis connectivity, not just
       queue depth and Ollama reachability
 - [ ] Rate limiting on `/portal/login` and `/admin/login`
+- [ ] Tenant self-service settings: show the assistant persona/reply settings
+      card in the tenant portal (today only a super-admin can change them),
+      let the corrections card set a custom fixed reply, and add a review
+      queue for `FLAGGED_FOR_REVIEW` messages
 - [ ] Minor: duplicate `loginEmail` on tenant update returns a clean 409
       instead of a generic 500; `TenantDetail`'s suspend/reactivate mutation
       invalidates the tenant-list query; both portals' `/me` check is
       route-gated instead of firing unconditionally on every page load
+
+### Before going live
+
+- [ ] Full `docker compose up -d --build` and a live WhatsApp session on the
+      upgraded stack (Express 5, BullMQ 6, ioredis 6, Prisma 7). Unit tests and
+      the real Postgres/Redis smoke tests pass, but the images themselves have
+      not been built since the upgrades (the Docker VM disk was full,
+      2026-12-12).
+- [ ] Rate limiting on the two login endpoints (listed above) — the one
+      feature gap that matters most once the portal is on the public internet.
+
+### Maintenance and tech debt
+
+- [ ] Remove the `effect` override in `package.json` once a Prisma 7 release
+      ships `effect` >= 3.22.1 (CLI-only ReDoS, GHSA-7589-6fvf-x4pw).
+- [ ] Drop `protocol: 2` in `src/config/redis.js` once BullMQ certifies RESP3.
+- [ ] Implement the optional `listIds`/`clear` in `src/services/redisAuthState.js`
+      so Baileys can prune old `message-secret` keys (the Redis hash grows
+      slowly).
+- [ ] Move the runtime from Node 24 to Node 26. Node 26 has been the Active
+      LTS since 2026-10-28; Node 24 is in Maintenance LTS (security fixes
+      only) until 2028-04-30, so this is not urgent but is the next platform
+      upgrade: all three `FROM node:24-slim` lines in `Dockerfile`, the
+      builder in `web/Dockerfile`, and `@types/node` in both projects. Never
+      use odd-numbered releases (27, 29, ...) in production — they never
+      become LTS.
+- [ ] Optional: run `prisma migrate deploy` automatically on container start
+      (today it is a manual step, see Setup).
+
+## Going live (production checklist)
+
+Step by step, in order. Each step says how to check it worked — don't move on
+until it has. This assumes **one Linux server running the whole Docker Compose
+stack**, which is the only layout this app supports today (each tenant's
+WhatsApp connection lives in exactly one app process, see "Horizontal scaling"
+in `CLAUDE.md` — run exactly **one** `app` container).
+
+### 1. Decide before you start
+
+1. **A dedicated WhatsApp number per tenant**, on a phone that stays charged
+   and online for the first pairing. Automated replies can get a number
+   banned; don't use anyone's personal number.
+2. **A domain name** for the portal (e.g. `assistant.example.com`) and access
+   to its DNS settings.
+3. **An SMTP account** (any provider: SES, Postmark, Mailgun, Google
+   Workspace...) for password-reset and disconnect-alert emails. Optional, but
+   without it nobody can reset a forgotten password.
+4. **A server**: 4+ vCPU, 16 GB RAM (the `gemma3:4b` model alone needs ~4 GB),
+   **at least 60 GB disk** (images, the model and Docker build cache add up
+   fast — a full disk stops Postgres from starting), Ubuntu 24.04 LTS or
+   similar. A GPU is optional and makes replies faster.
+
+### 2. Prepare the server
+
+1. Install Docker Engine and the Compose plugin from docker.com's official
+   instructions (not the distro's older `docker.io` package). Check:
+   `docker compose version`.
+2. Firewall: allow only **22** (SSH), **80** and **443** from the internet.
+   **Docker's published ports bypass `ufw`**, so a firewall rule alone does not
+   hide ports 3000 and 8080 — step 4 binds them to `127.0.0.1` as well.
+3. Point the domain's DNS **A record** at the server's IP. Check:
+   `dig +short assistant.example.com` prints the server IP.
+
+### 3. Get the code and configure secrets
+
+1. Clone the repository and check out the exact commit you tested:
+
+   ```bash
+   git clone <repo-url> personal-agent && cd personal-agent
+   git checkout <tested-commit-or-tag>
+   ```
+
+2. Create `.env` and generate every secret fresh for production — **never
+   reuse local development values**:
+
+   ```bash
+   cp .env.example .env
+   chmod 600 .env
+   openssl rand -hex 32   # POSTGRES_PASSWORD
+   openssl rand -hex 32   # REDIS_PASSWORD
+   openssl rand -hex 48   # SESSION_SECRET
+   ```
+
+3. Edit `.env`:
+
+   | Variable | Production value |
+   |---|---|
+   | `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | the generated values |
+   | `SESSION_SECRET` | the generated value (changing it later logs everyone out) |
+   | `APP_BASE_URL` | `https://assistant.example.com` — password-reset links use it |
+   | `SESSION_COOKIE_SECURE` | `true` — only after HTTPS works (step 5) |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | from your SMTP provider |
+   | `OLLAMA_MODEL` | leave `gemma3:4b` unless you tested another model |
+
+   `DATABASE_URL` and `REDIS_URL` in `.env` are only used by `npm run dev`;
+   Docker Compose builds its own from the passwords above.
+
+### 4. Keep the internal ports off the internet
+
+Create `docker-compose.override.yml` next to `docker-compose.yml` (Compose
+loads it automatically; keep it out of git if it differs per server):
+
+```yaml
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:3000:3000"
+  web:
+    ports: !override
+      - "127.0.0.1:8080:80"
+```
+
+`!override` needs Docker Compose 2.24.4 or later; without it Compose *adds*
+these ports to the existing ones instead of replacing them. Check after
+step 6: `docker compose ps` shows `127.0.0.1:` in front of 3000 and 8080.
+
+### 5. Put HTTPS in front
+
+The `web` container speaks plain HTTP on 8080; something in front of it must
+handle HTTPS. The simplest is [Caddy](https://caddyserver.com) installed on the
+server, which gets and renews the certificate by itself. `/etc/caddy/Caddyfile`:
+
+```
+assistant.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+`sudo systemctl reload caddy`. A cloud load balancer that terminates TLS works
+the same way, as long as it sends `X-Forwarded-Proto: https` (they all do) —
+`web/nginx.conf` passes that header through, which is what lets the
+`SESSION_COOKIE_SECURE=true` login cookie be set. Check:
+`curl -I https://assistant.example.com` returns `200` with a valid
+certificate.
+
+### 6. Start the stack
+
+```bash
+docker compose up -d --build
+docker compose exec app npx prisma migrate deploy
+docker compose ps
+docker compose exec app node -e "fetch('http://localhost:3000/health').then(r=>r.text()).then(console.log)"
+```
+
+The first start downloads the AI model (~3 GB) before the app starts — give
+it a few minutes. Check: every service is `running`/`healthy` (`ollama-pull`
+shows `exited (0)`, which is correct), migrations print "All migrations have
+been successfully applied", and the health check prints `{"ok":true}`.
+
+### 7. Create the first super-admin
+
+```bash
+docker compose exec app npm run create-admin -- --email=you@example.com --password='<strong password>' --name="Your Name"
+```
+
+Check: log in at `https://assistant.example.com/admin`. If the login page
+just reloads, see "Troubleshooting" below.
+
+### 8. Onboard the first tenant
+
+Follow [Onboarding from the admin portal](#onboarding-from-the-admin-portal-recommended):
+create the tenant, set its login email, send the password-reset email, set the
+persona, then scan the QR code with the tenant's WhatsApp. Check: the session
+shows **CONNECTED** and a greeting sent to that number gets a reply (a
+non-greeting is skipped on purpose — `greetingsOnly` is on by default).
+
+### 9. Backups (set up on day one, not after the first incident)
+
+Run nightly via `cron`, and copy the files **off the server**:
+
+```bash
+# Postgres: tenants, settings, message history, audit log
+docker compose exec -T postgres pg_dump -U postgres personal_agent | gzip > backups/pg-$(date +%F).sql.gz
+# Redis: every tenant's WhatsApp login (without it, every tenant re-scans the QR)
+docker compose exec redis redis-cli SAVE && docker compose cp redis:/data/dump.rdb backups/redis-$(date +%F).rdb
+```
+
+Both files contain sensitive data (the Redis one holds live WhatsApp
+credentials) — store them encrypted. **Test a restore once** before you rely
+on them.
+
+### 10. After go-live
+
+- **Deploying an update:** `git pull`, then `docker compose up -d --build`,
+  then `docker compose exec app npx prisma migrate deploy` if the update has
+  new migrations. Sessions reconnect by themselves after the restart. Take a
+  backup first.
+- **Watch:** `docker compose logs -f app` for errors; the super-admin
+  **System Health** page for queue backlog and Ollama reachability; disk
+  space (`df -h`, `docker system df`).
+- **Disk housekeeping:** `docker image prune` after deploys removes old
+  unused images. Never run `docker compose down -v` or `docker volume prune` —
+  they delete the database and every WhatsApp login.
+- **Security:** re-run `npm audit` and check the Baileys advisories page (see
+  "Security notes") at least monthly.
+
+### Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| Login returns OK but you land back on the login page | `SESSION_COOKIE_SECURE=true` but the site isn't reached over HTTPS, or the proxy in front doesn't send `X-Forwarded-Proto: https` |
+| Password-reset link points at `localhost` | `APP_BASE_URL` not set to the public `https://` address |
+| `postgres` restarts in a loop, log says "No space left on device" | Disk full — free space, don't delete volumes |
+| A tenant's session keeps flipping between connected and disconnected | Two copies of the app are using the same WhatsApp login (a second server, or `npm run dev` pointed at production Redis) — stop the extra one |
+| No password-reset emails arrive | SMTP variables unset or wrong; the app logs a warning and carries on |
 
 ## Postman collection
 
@@ -561,7 +787,9 @@ super-admin portal, and the dev test-message endpoint — plus a "Planned
    tenant's id.
 3. The `baseUrl` variable defaults to `http://localhost:8080/api/v1` (the
    nginx-fronted portal). Change it to `http://localhost:3000/api/v1` to hit
-   the `app` container directly.
+   the `app` container directly. `appUrl` (`http://localhost:3000`) is only
+   used by **Health Check**: `/health` sits outside `/api/v1`, and nginx
+   proxies only `/api/*`.
 4. Folders **"Tenant Portal"** and **"Super Admin"** use cookie-session auth,
    not `x-api-key` — run that folder's **Login** request first in the same
    Postman session; Postman's cookie jar carries the session to every other

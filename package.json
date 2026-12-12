@@ -10,26 +10,35 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
-    "create-admin": "node scripts/create-super-admin.js"
+    "create-admin": "node scripts/create-super-admin.js",
+    "docs": "node scripts/docs/build-docx.js"
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
-    "@prisma/client": "^5.20.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@whiskeysockets/baileys": "^7.2.1",
     "bcrypt": "^6.0.0",
-    "bullmq": "^5.13.2",
+    "bullmq": "^6.7.12",
     "connect-redis": "^6.1.3",
     "dotenv": "^18.0.10",
-    "express": "^4.21.0",
+    "express": "^5.3.0",
     "express-session": "^1.19.0",
-    "ioredis": "^5.4.1",
+    "ioredis": "^6.1.1",
     "nodemailer": "^10.0.0",
+    "pg": "^8.23.1",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "docx": "^9.16.2",
     "jest": "^30.5.2",
-    "prisma": "^5.20.0",
+    "prisma": "^7.10.1",
     "supertest": "^7.3.2"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "^3.22.1"
+    }
   }
 }

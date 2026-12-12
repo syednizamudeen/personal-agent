@@ -1,13 +1,28 @@
 {
   "info": {
     "name": "personal-agent",
-    "description": "WhatsApp auto-reply assistant API. Three auth styles in this collection: (1) x-api-key for the original tenant API (folder 'API Key (Tenant)'), (2) cookie session for the tenant portal (folder 'Tenant Portal'), (3) cookie session for the super-admin portal (folder 'Super Admin'). Postman's cookie jar handles (2)/(3) automatically once you run their Login request in this same session. Keep this collection in sync with src/routes/*.js whenever a route is added, renamed, or removed — see CLAUDE.md 'API surface' section.",
+    "description": "WhatsApp auto-reply assistant API. Three auth styles in this collection: (1) x-api-key for the original tenant API (folder 'API Key (Tenant)'), (2) cookie session for the tenant portal (folder 'Tenant Portal'), (3) cookie session for the super-admin portal (folder 'Super Admin'). Postman's cookie jar handles (2)/(3) automatically once you run their Login request in this same session. Keep this collection in sync with src/routes/*.js whenever a route is added, renamed, or removed — see CLAUDE.md 'Postman collection' section.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080/api/v1" }
+    { "key": "baseUrl", "value": "http://localhost:8080/api/v1" },
+    { "key": "appUrl", "value": "http://localhost:3000" }
   ],
   "item": [
+    {
+      "name": "Health (no auth)",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{appUrl}}/health",
+            "description": "Liveness probe: returns {\"ok\": true} when the Node process is serving requests. Served by the app container directly (port 3000), not under /api/v1, so the web container's nginx does not proxy it — hence {{appUrl}} instead of {{baseUrl}}. It does not check Postgres, Redis or Ollama; use Super Admin > System Health for queue depth and Ollama reachability."
+          }
+        }
+      ]
+    },
     {
       "name": "Tenant Onboarding (no auth)",
       "item": [
