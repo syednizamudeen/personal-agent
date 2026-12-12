@@ -1,10 +1,10 @@
-FROM node:24-slim AS deps
+FROM node:26-trixie-slim AS deps
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-FROM node:24-slim AS builder
+FROM node:26-trixie-slim AS builder
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
@@ -14,7 +14,7 @@ COPY prisma ./prisma
 COPY prisma.config.js ./
 RUN npx prisma generate
 
-FROM node:24-slim AS runner
+FROM node:26-trixie-slim AS runner
 WORKDIR /app
 RUN apt-get update -y && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production

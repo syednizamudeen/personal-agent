@@ -97,7 +97,9 @@ This is a single Express process (`src/server.js`) that also boots two in-proces
 
 **`.dockerignore` must exclude `node_modules` — the Prisma client depends on it.** The runner stage does `COPY . .` *after* copying the builder stage's freshly generated client to `node_modules/.prisma`. With no `.dockerignore`, that `COPY` drags the host's `node_modules` (including its own stale `.prisma`) straight over the good one, so the container runs a Prisma client that predates your schema changes. The symptom is a rebuild that appears to do nothing: valid requests 500 with `PrismaClientValidationError: Unknown argument \`<newField>\``, while the migration is applied and `\d` shows the column exists. Hit during the `rateLimitHours` → `rateLimitMinutes` rename. Don't delete `.dockerignore` or drop `node_modules` from it.
 
-**Dockerfile requires `openssl` installed explicitly** in all three stages. `node:24-slim` (Debian bookworm) ships without `libssl.so.1.1`/openssl CLI; without it Prisma can't detect the OpenSSL version and defaults to the wrong engine binary, crashing on boot with `libssl.so.1.1: cannot open shared object file`. Don't remove the `apt-get install -y openssl` lines when trimming the image.
+**Dockerfile requires `openssl` installed explicitly** in all three stages. The original `node:24-slim` (Debian bookworm) image shipped without `libssl.so.1.1`/openssl CLI; without it Prisma couldn't detect the OpenSSL version and defaulted to the wrong engine binary, crashing on boot with `libssl.so.1.1: cannot open shared object file`. The current `node:26-trixie-slim` (Debian 13) has `libssl.so.3` but still no `openssl` CLI, and Prisma 7 works there even without it (verified 2026-12-12) — the installs are kept as a safety margin for Prisma's detection. Don't remove the `apt-get install -y openssl` lines when trimming the image.
+
+**Node version: 26 (Active LTS), everywhere.** Both Dockerfiles use `node:26-trixie-slim` — the Debian codename is spelled out on purpose so a rebuild can't silently move to a new distro (`node:26-slim` is the same image today). `.nvmrc` pins local development to 26 (`nvm use`), and `@types/node` is `^26` in `web/`. Only even-numbered Node releases become LTS; never move production to an odd one (27, 29, …). Next platform step: Node 28 after it becomes LTS (October 2028); Node 26 is supported until April 2029.
 
 **The Ollama image is pinned to an exact release (`ollama/ollama:0.40.22`), never `latest`, in both `ollama` and `ollama-pull`** — so a redeploy can't silently change Ollama's version, and the two services can never run different ones. Bump both lines together, deliberately. **Ollama model pull is a one-shot Compose service, not a manual step.** `docker-compose.yml` has an `ollama-pull` service (`depends_on: ollama: condition: service_healthy`, `entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-gemma3:4b}"]`, `restart: "no"`) that runs once per `up` and exits; `app` depends on it via `condition: service_completed_successfully`. `ollama pull` is idempotent against the `ollama_data` volume, so this is fast after the first run. If you change the model, set `OLLAMA_MODEL` in `.env` before `docker compose up` — don't hardcode a different model name only in `app`'s environment, or `ollama-pull` will pull a different model than the app requests from Ollama.
 
@@ -315,7 +317,7 @@ worm's fingerprint) and newly appearing `hasInstallScript`, and run
    edit: `require('dotenv').config({ quiet: true })` in `src/config/env.js` —
    dotenv ≥17 prints an "injected env" line on every `config()` call (stderr
    since 18); `tests/config/env.test.js` guards it. `@types/node` stays on
-   `^24` to match the `node:24-slim` runtime, not 26. Baileys pins `pino ^9`, so
+   `^24` to match the then-current `node:24-slim` runtime (moved to 26 with the runtime, see step 6). Baileys pins `pino ^9`, so
    a nested pino 9 copy is expected and harmless. jest 30 still carries 18
    moderate dev-only audit findings (`glob`/`minimatch` inside its reporters —
    the same count jest 29 had); none ship in the production image. jest 30 also
@@ -329,7 +331,13 @@ worm's fingerprint) and newly appearing `hasInstallScript`, and run
    `req.body ??= {}` middleware right after `express.json()`, restoring the
    Express 4 contract for every route (including future ones) instead of guarding
    each handler; `server.integration.test.js` ("requests without a JSON body")
-   guards it. **Isolated router tests that build their own `express()` app do not
+   guards it — but only against that destructuring crash: the test mocks Prisma to
+   return null, and **real Prisma throws on `findUnique({ where: { email: undefined } })`**,
+   so a body-less `POST /portal/login`, `/admin/login`, `/portal/forgot-password` or
+   `/admin/forgot-password` still answers 500 against a real database (found by
+   booting the real server, 2026-12-12; pre-existing — Express 4 behaved the same).
+   Fix: validate `email` before the lookup (tracked in README's to-do list).
+   **Isolated router tests that build their own `express()` app do not
    get this shim** — if one starts sending body-less requests, add it there too.
    No `*`/`?`/regex route paths, removed methods or `req.query` writes exist, so
    path-to-regexp v8 and the other Express 5 changes are non-issues.
@@ -370,7 +378,16 @@ worm's fingerprint) and newly appearing `hasInstallScript`, and run
    persistence, `AuditLog` plain-`null` `Json?` writes, `updateMany` count 0, and
    the `P2002`/`P2025` codes the controllers branch on.
 
-**All five phases are done.** Not verified: a full `docker compose build` and a
+6. **Node 26** — runtime moved from Node 24 (Maintenance LTS since 2026-10-20) to
+   Node 26 (Active LTS since 2026-10-28); see "Node version" above. No code
+   change was needed. Verified inside `node:26-trixie-slim` itself on a RAM disk
+   (the Docker VM disk was full): `npm ci`, `prisma generate` with no
+   `DATABASE_URL`, `prisma migrate deploy`, `scripts/smoke/postgres-smoke.js` and
+   the full Jest suite for the backend; `npm ci` + `tsc -b && vite build` for
+   `web/`. The real `src/server.js` also booted on Node 26 against throwaway
+   Redis/Postgres (workers started, `/health` OK).
+
+**All six steps are done.** Not verified: a full `docker compose build` and a
 live WhatsApp session on the upgraded stack (the Docker VM's disk was full on
 2026-12-12, so images could not be built). Do that before deploying.
 

@@ -23,6 +23,9 @@ and Ollama-powered vision/text classification with humanized, anti-ban replies.
 
 - Docker + Docker Compose
 - ~4-8GB free RAM/VRAM for the Ollama model
+- For `npm run dev` / `npm test` outside Docker: Node.js 26 (the version in
+  `.nvmrc` — run `nvm use` in the repo), matching the `node:26-trixie-slim`
+  images
 
 ## Setup
 
@@ -581,13 +584,13 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
 - [ ] Implement the optional `listIds`/`clear` in `src/services/redisAuthState.js`
       so Baileys can prune old `message-secret` keys (the Redis hash grows
       slowly).
-- [ ] Move the runtime from Node 24 to Node 26. Node 26 has been the Active
-      LTS since 2026-10-28; Node 24 is in Maintenance LTS (security fixes
-      only) until 2028-04-30, so this is not urgent but is the next platform
-      upgrade: all three `FROM node:24-slim` lines in `Dockerfile`, the
-      builder in `web/Dockerfile`, and `@types/node` in both projects. Never
-      use odd-numbered releases (27, 29, ...) in production — they never
-      become LTS.
+- [ ] Login and forgot-password requests with no email (portal and admin)
+      return 500 instead of 400/401: the email goes straight into a database
+      lookup that rejects `undefined`. Harmless (no data exposed) but noisy in
+      logs; validate the field first.
+- [ ] Move to Node 28 once it becomes LTS (October 2028). Node 26, used
+      now, is supported until April 2029. Never use odd-numbered releases
+      (27, 29, ...) in production — they never become LTS.
 - [ ] Optional: run `prisma migrate deploy` automatically on container start
       (today it is a manual step, see Setup).
 
