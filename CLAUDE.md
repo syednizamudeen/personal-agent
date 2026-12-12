@@ -393,6 +393,43 @@ worm's fingerprint) and newly appearing `hasInstallScript`, and run
 live WhatsApp session on the upgraded stack (the Docker VM's disk was full on
 2026-12-12, so images could not be built). Do that before deploying.
 
+## Raspberry Pi deployment
+
+`deploy/rpi/docker-compose.override.yml` is the Pi's override, copied into the
+deploy directory as `docker-compose.override.yml` by `deploy/rpi/deploy.sh`.
+Its values are deliberate: `app`/`web` on `127.0.0.1` only (`!override`, so the
+base file's LAN-wide `3000`/`8080` mappings disappear; access is via Tailscale),
+web on `WEB_PORT` (default 8090 — 8080 is taken on the owner's Pi), and Ollama
+capped at `mem_limit: 4608m` / `cpus: 3` with `OLLAMA_NUM_PARALLEL=1`,
+`OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_KEEP_ALIVE=24h` because the Pi also runs
+DNS and home automation — an uncapped model can starve or OOM-kill them. Port
+numbers come from the Pi's `.env` so a clash never needs a repo change. The repo
+is public: never commit the Pi's address, username, hostname or tailnet name
+(use `<pi-hostname>`, `<tailnet>` placeholders).
+
+**CI/CD.** `.github/workflows/ci.yml` (pull requests, and reusable via
+`workflow_call`) runs `npm test` and the web build on GitHub-hosted runners;
+`ci-cd.yml` (push to `main`, `workflow_dispatch`) calls it, then runs
+`deploy/rpi/deploy.sh` on the Pi's self-hosted runner (labels
+`[self-hosted, linux, ARM64, personal-agent]`, `concurrency: deploy-pi`). Keep
+these rules: no `pull_request` trigger may ever reach the self-hosted runner
+(fork code would run on the owner's home network) — but a fork PR can add its own
+workflow targeting the runner, so the repo's "require approval for all external
+contributors" setting is the real gate (README "CI/CD"); `deploy` runs only for
+`refs/heads/main`; `permissions: contents: read`;
+actions pinned to full commit SHAs, bumped under the release cooldown. Actions
+logs of this public repo are public, so `deploy.sh` never prints `.env`,
+`docker compose config`, its deploy path (contains the Pi's username) or app logs
+(contacts' numbers and messages) — on a failed health check it prints only
+`docker compose ps`. `deploy.sh` rsyncs with `--delete` but excludes `/.env*`
+(except `.env.example`) and `docker-compose.override.yml`, so the Pi's secrets
+survive; it runs `prisma migrate deploy` before `up -d`, so migrations must stay
+backward compatible with the previous release (no rollback). It also refuses
+Compose older than 2.24.4 (`!override`), builds with `--pull` so base images get
+OS fixes, reads `APP_PORT` tolerating `export`, quotes, comments and CRLF, and
+only warns if the final `docker image prune` fails. CI needs no
+`prisma generate`: every test mocks Prisma.
+
 ## Postman collection
 
 `postman/personal-agent.postman_collection.json` (+ a matching

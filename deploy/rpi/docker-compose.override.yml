@@ -1,0 +1,30 @@
+# Raspberry Pi overrides, merged on top of docker-compose.yml.
+#
+# The deploy job (deploy/rpi/deploy.sh) copies this file into the deploy directory
+# as docker-compose.override.yml, which Compose loads automatically. Don't edit the
+# copy on the Pi: it is overwritten on every deploy. Port numbers come from the Pi's
+# .env, so a port clash is fixed there, not here.
+
+services:
+  app:
+    ports: !override
+      # Loopback only: the portal is reached through Tailscale (or a tunnel), never
+      # directly from the LAN.
+      - "127.0.0.1:${APP_PORT:-3000}:3000"
+
+  web:
+    ports: !override
+      # 8090, not 8080: 8080 is commonly taken on a home server (another nginx,
+      # Pi-hole's or Home Assistant's add-ons).
+      - "127.0.0.1:${WEB_PORT:-8090}:80"
+
+  ollama:
+    # The Pi also runs other services (DNS, home automation). Without these caps a
+    # long AI request could take every core, and the model's memory could push the
+    # out-of-memory killer onto something else. qwen3.5:4b takes ~3.7 GB loaded.
+    mem_limit: 4608m
+    cpus: 3
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"       # one request at a time; a second would double memory
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "24h"       # reloading the model from SD card is slow

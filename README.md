@@ -625,6 +625,9 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
       2026-12-12).
 - [ ] Rate limiting on the two login endpoints (listed above) — the one
       feature gap that matters most once the portal is on the public internet.
+- [ ] Raspberry Pi go-live: the runner, repo settings and the Pi's `.env`
+      ("CI/CD" and "Running on a Raspberry Pi"), then the go-live runbook in
+      `docs/superpowers/plans/2026-12-12-raspberry-pi-deployment.md`, Task 8.
 
 ### Maintenance and tech debt
 
@@ -642,7 +645,8 @@ detail for each feature item; the product view is in `docs/PRD.docx`.
       now, is supported until April 2029. Never use odd-numbered releases
       (27, 29, ...) in production — they never become LTS.
 - [ ] Optional: run `prisma migrate deploy` automatically on container start
-      (today it is a manual step, see Setup).
+      (today it is a manual step, see Setup; on the Pi, `deploy/rpi/deploy.sh`
+      runs it on every deploy).
 
 ## Going live (production checklist)
 
@@ -821,6 +825,153 @@ on them.
 | `postgres` restarts in a loop, log says "No space left on device" | Disk full — free space, don't delete volumes |
 | A tenant's session keeps flipping between connected and disconnected | Two copies of the app are using the same WhatsApp login (a second server, or `npm run dev` pointed at production Redis) — stop the extra one |
 | No password-reset emails arrive | SMTP variables unset or wrong; the app logs a warning and carries on |
+
+## Running on a Raspberry Pi
+
+The stack runs 24/7 on a Raspberry Pi 4 (8 GB, 64-bit OS) alongside other
+self-hosted services, and is deployed by GitHub Actions (see "CI/CD" below).
+The step-by-step plan is `docs/superpowers/plans/2026-12-12-raspberry-pi-deployment.md`.
+
+**`deploy/rpi/docker-compose.override.yml`** is copied into the deploy
+directory as `docker-compose.override.yml` on every deploy. It:
+
+- publishes `app` and `web` on `127.0.0.1` only (`APP_PORT`, default 3000;
+  `WEB_PORT`, default 8090 because 8080 is often taken on a home server);
+- caps Ollama at 4.5 GB of memory and 3 of the 4 CPU cores, one request at a
+  time, with the model kept loaded for 24 h, so the Pi's other services are
+  never starved.
+
+**The Pi's `.env`** (in the deploy directory, `chmod 600`, never in git):
+
+| Variable | Pi value |
+|---|---|
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `SESSION_SECRET` | fresh values from `openssl rand -hex 32` |
+| `OLLAMA_MODEL` | `qwen3.5:4b` (fall back to `gemma3:4b` if memory is short) |
+| `MESSAGE_WORKER_CONCURRENCY` | `1` — the Pi runs one AI request at a time anyway |
+| `OLLAMA_TIMEOUT_MS` | `300000` |
+| `WEB_PORT`, `APP_PORT` | `8090`, `3000` — change here if either is taken |
+| `APP_BASE_URL` | `https://<pi-hostname>.<tailnet>.ts.net` |
+| `SESSION_COOKIE_SECURE` | `true` |
+
+**Reaching the portal (Tailscale only, for now).** In the Tailscale admin
+console, turn on MagicDNS and HTTPS certificates. Then, on the Pi:
+
+```bash
+tailscale serve --bg http://127.0.0.1:8090
+```
+
+If Tailscale runs in a container, prefix it with `docker exec <container>`. The
+portal is then at `https://<pi-hostname>.<tailnet>.ts.net/portal/login`, for
+tailnet devices only. WhatsApp itself needs no inbound access. Publishing it
+later (e.g. a Cloudflare Tunnel) needs the "Before going live" items first.
+
+**Uptime monitoring.** Create an Uptime Kuma **Push** monitor and add a crontab
+line for the deploy user that pings it only while the app is healthy:
+
+```bash
+* * * * * curl -fsS -m 10 http://127.0.0.1:3000/health >/dev/null && curl -fsS -m 10 "<push-url>" >/dev/null
+```
+
+**Check that the memory cap works.** Raspberry Pi OS has long shipped with
+Docker's memory limits switched off. Run `docker info`: if it warns
+"No memory limit support", the Ollama cap is silently ignored. Add
+`cgroup_enable=memory cgroup_memory=1` to the single line in
+`/boot/firmware/cmdline.txt` and reboot, then check again.
+
+**Keep backups outside `~/personal-agent`.** Every deploy replaces that folder
+with the repo's contents (only `.env` and `docker-compose.override.yml` are
+kept), so a database dump left there is deleted.
+
+**Two Compose projects on one Pi.** Each project has its own containers,
+network and volumes, and `docker compose` commands only touch the project in
+the current directory. What they *do* share:
+
+- **host ports** — set `WEB_PORT`/`APP_PORT` in `.env`; a clash makes the
+  deploy fail visibly (Compose has already stopped that service's old
+  container, so fix the port and re-run);
+- **memory and CPU** — hence the Ollama caps;
+- **the SD card** — an SSD helps both;
+- **Docker clean-up commands** — they act on everything. **Never run
+  `docker volume prune` or `docker system prune --volumes` on the Pi**: a
+  stopped project's volumes count as unused and would be deleted.
+
+**One WhatsApp login, one running copy.** Once the Pi is live, never connect
+the same number from a laptop — two copies with the same login fight each other.
+Test locally with the dev test endpoint instead. The phone of the linked number
+must stay online: WhatsApp unlinks devices after ~14 days without it.
+
+## CI/CD
+
+Two workflows in `.github/workflows/`:
+
+| Workflow | When | Runs on | What |
+|---|---|---|---|
+| `ci.yml` | every pull request (and called by `ci-cd.yml`) | GitHub's own runners | `npm ci && npm test`, then the web build |
+| `ci-cd.yml` | every push to `main`, or **Run workflow** | tests on GitHub's runners, deploy on the Pi | the tests above, then `deploy/rpi/deploy.sh` |
+
+**What a deploy does** (`deploy/rpi/deploy.sh`): copies the checked-out code
+into `~/personal-agent` on the Pi (the Pi's `.env` is never touched), puts the
+Pi's override in place, checks Docker Compose is 2.24.4 or later, builds the
+images (refreshing their base images for security fixes), starts Postgres and Redis, runs
+`prisma migrate deploy`, starts everything, and waits up to 3 minutes for
+`/health`.
+
+- **If the build fails**, the running app is left as it was.
+- **If the health check fails**, the job fails. Read the logs on the Pi:
+  `docker compose logs --tail 100 app` in `~/personal-agent`.
+- **Migrations are not rolled back.** Only add migrations that the previous
+  release can still run against (add columns, don't rename or drop them).
+- **To re-run a deploy**, open the **Actions** tab, then **CI/CD** →
+  **Run workflow**, or **Re-run failed jobs** on a failed run. Deploys never
+  overlap: a newer push waits for the current one.
+
+**Setting up the runner on the Pi (once):**
+
+1. Create a dedicated user for the runner, with a generic name such as
+   `github-runner`, and add it to the `docker` group. Membership of `docker`
+   is equivalent to root on the Pi, so this user runs nothing else.
+2. In GitHub, open the repo's **Settings → Actions → Runners → New self-hosted
+   runner**, and choose **Linux** and **ARM64**. Run the commands it shows,
+   as that user. When asked for labels, add `personal-agent`.
+3. Install it as a service. `github-runner` has no `sudo`, so do this from
+   your own admin account, inside the runner's folder
+   (`~github-runner/actions-runner`): `sudo ./svc.sh install github-runner`,
+   then `sudo ./svc.sh start`.
+4. Create `~github-runner/personal-agent/.env` (see "Running on a Raspberry
+   Pi"), and `chmod 600` it.
+
+**Security: the repo is public, and the runner is on a home network.**
+
+- This repo's own workflows send pull requests only to GitHub's runners, and
+  deploy only from `main`. Never add `pull_request` to `ci-cd.yml`, or the Pi
+  runner to `ci.yml`.
+- **That alone does not protect the Pi.** A pull request runs the workflow
+  files *in the pull request*, so a stranger's PR can add a workflow that
+  targets the Pi's runner. The approval setting below is the only gate:
+  never approve a fork PR's workflows without reading its whole diff, and
+  never one that changes anything under `.github/`. (GitHub advises against
+  self-hosted runners on public repos for this reason; a Pi that pulls its
+  own updates would avoid it, at the cost of this simple setup.)
+- In the repo's **Settings → Actions → General**, set:
+  - **Approval for running fork pull request workflows from contributors**:
+    **Require approval for all external contributors** (older wording: "Require
+    approval for all outside collaborators");
+  - **Workflow permissions**: **Read repository contents and packages
+    permissions**.
+- Both workflows ask for `contents: read` only, and pin every action to a
+  full commit SHA. Bump a pin deliberately, to a release at least a week old.
+- Actions logs of a public repo are public. `deploy.sh` never prints `.env`,
+  `docker compose config`, the deploy path or the app's logs. But every job
+  log shows the runner user's name (in its work-folder path) and the Pi's
+  **hostname** ("Machine name"). Hence the generic user name; if the Pi's
+  hostname is personal, rename it before registering the runner
+  (`sudo hostnamectl set-hostname <generic-name>`, and check that your other
+  services don't depend on the old name).
+
+**Once the Pi is live, never link the same WhatsApp number on a laptop.** Two
+copies with one login disconnect each other. To try a change locally, use the
+dev test endpoint (`POST /api/v1/dev/test-message`, see "Testing replies
+without a phone"), which needs no WhatsApp connection.
 
 ## Postman collection
 

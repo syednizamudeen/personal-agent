@@ -50,7 +50,7 @@ Use the placeholders `<pi-user>`, `<pi-ip>`, `<pi-hostname>` and `<tailnet>`. Re
 2. **Ollama's model-info endpoint (`/api/show`) is unreachable or errors.** Expected: images are treated as unsupported (the safe choice), and the text is still classified. *Task 1 test.*
 3. **The AI times out on every retry.** Expected: the message is still logged FLAGGED_FOR_REVIEW, and a retry that later succeeds adds no extra row. *Task 4 tests.*
 4. **A stranger's pull request tries to run code on the Pi runner.** Expected: nothing runs on the Pi without the owner's approval. The deploy workflow never triggers on `pull_request`, and the repo setting "Require approval for all outside collaborators" is on. *Task 7 check.*
-5. **A port in the Pi's `.env` is already taken.** Expected: the deploy job fails visibly (Compose "port is already allocated", then a failed health check), and the old containers keep running. *Task 7, deploy-script check.*
+5. **A port in the Pi's `.env` is already taken.** Expected: the deploy job fails visibly (Compose "port is already allocated", then a failed health check), (Compose has already stopped that service's old container). *Task 7, deploy-script check.*
 
 ---
 
@@ -172,11 +172,11 @@ The same 13 messages (greetings in English, Singlish, Malay, Tamil and Chinese; 
 
   Port numbers live in the Pi's `.env`, so the owner never edits this file to resolve a clash.
 
-- [ ] **Step 1: Write the file.** Its header comment says:
+- [x] **Step 1: Write the file.** Its header comment says:
   - the deploy job copies it into place as `docker-compose.override.yml`;
   - why 8090 (8080 is commonly taken on a home server);
   - why the caps (protect the Pi's other services from the out-of-memory killer and from CPU starvation).
-- [ ] **Step 2: Verify the merged config.** Use a scratch env file, and **never print the output in CI**:
+- [x] **Step 2: Verify the merged config.** Use a scratch env file, and **never print the output in CI**:
 
   ```
   docker compose --env-file <scratch> -f docker-compose.yml -f deploy/rpi/docker-compose.override.yml config
@@ -186,14 +186,14 @@ The same 13 messages (greetings in English, Singlish, Malay, Tamil and Chinese; 
   - app shows `127.0.0.1` / `3000`, and web shows `127.0.0.1` / `8090`, with no other app or web mappings;
   - with `WEB_PORT=8095` set, web shows `8095`;
   - ollama shows `mem_limit` and `cpus: 3`.
-- [ ] **Step 3: Write the README section.** It covers:
+- [x] **Step 3: Write the README section.** It covers:
   - the Pi `.env` keys: `OLLAMA_MODEL=qwen3.5:4b`, `MESSAGE_WORKER_CONCURRENCY=1`, `OLLAMA_TIMEOUT_MS=300000`, `WEB_PORT`, `APP_PORT`, `APP_BASE_URL=https://<pi-hostname>.<tailnet>.ts.net`, `SESSION_COOKIE_SECURE=true`, fresh passwords;
   - Tailscale serve;
   - the Uptime Kuma push heartbeat;
   - "two Compose projects on one Pi": what they share, and never to prune volumes.
 
   CLAUDE.md: a short note that the override exists and why its values are what they are.
-- [ ] **Step 4: Run `npm test`.** Leave uncommitted.
+- [x] **Step 4: Run `npm test`.** Leave uncommitted.
 
 ### Task 7: GitHub Actions CI/CD with a runner on the Pi
 
@@ -219,13 +219,13 @@ The same 13 messages (greetings in English, Singlish, Malay, Tamil and Chinese; 
 
   It never echoes `.env` or `compose config`.
 
-- [ ] **Step 1: Write `deploy.sh`,** and check it with `bash -n` and `shellcheck` (if installed).
-- [ ] **Step 2: Write both workflows.** Resolve each action's current release to a commit SHA through the GitHub API, under the one-week cooldown rule.
-- [ ] **Step 3: Validate.**
+- [x] **Step 1: Write `deploy.sh`,** and check it with `bash -n` and `shellcheck` (if installed).
+- [x] **Step 2: Write both workflows.** Resolve each action's current release to a commit SHA through the GitHub API, under the one-week cooldown rule.
+- [x] **Step 3: Validate.**
   - `actionlint` if available; otherwise parse with Node's `js-yaml` (already a transitive dependency) and check the `on` keys.
   - Check: `deploy` appears only in `ci-cd.yml`, and no workflow with a `pull_request` trigger references `self-hosted`.
   - Grep both files for the privacy placeholders' real values (from Claude's local memory): no hits.
-- [ ] **Step 4: Write the README "CI/CD" section,** covering:
+- [x] **Step 4: Write the README "CI/CD" section,** covering:
   - flow: push to main, tests, deploy;
   - how to approve or re-run;
   - the runner's security posture;
@@ -233,7 +233,7 @@ The same 13 messages (greetings in English, Singlish, Malay, Tamil and Chinese; 
   - the rule: test locally with the dev test-message endpoint, never with a real WhatsApp login, once the Pi is live.
 
   CLAUDE.md gets the same in brief.
-- [ ] **Step 5: Run `npm test`.** Leave uncommitted. Report the full file list and a commit message. **Stop for the owner's go-ahead before Task 8.**
+- [x] **Step 5: Run `npm test`.** Leave uncommitted. Report the full file list and a commit message. **Stop for the owner's go-ahead before Task 8.**
 
 ### Task 8: Go live on the Pi (runbook, with the owner)
 
@@ -241,13 +241,15 @@ Operational. Every step that changes the laptop, the Pi or GitHub is announced a
 
 - [ ] **Step 1: Runner user on the Pi.** The owner runs the `sudo` commands; Claude prepares them:
   - create a dedicated user `github-runner` in the `docker` group, so workflow logs show no personal username;
-  - download the official `actions/runner` arm64 release to its home, verifying the SHA-256 published on the release page.
+  - download the official `actions/runner` arm64 release to its home, verifying the SHA-256 published on the release page;
+  - check the Pi's hostname: job logs (public) print it as "Machine name". If it is personal, the owner renames it first (`hostnamectl`), after checking nothing else on the Pi depends on it;
+  - check `docker compose version` is 2.24.4 or later (the override uses `!override`), and that `docker info` shows no "No memory limit support" warning; otherwise add `cgroup_enable=memory cgroup_memory=1` to `/boot/firmware/cmdline.txt` and reboot.
 
-  The owner then gets the registration token from GitHub (Settings → Actions → Runners → New self-hosted runner) and runs `./config.sh --url https://github.com/<owner>/personal-agent --token <token> --name pi-runner --labels personal-agent --unattended`, then `sudo ./svc.sh install github-runner && sudo ./svc.sh start`.
+  The owner then gets the registration token from GitHub (Settings → Actions → Runners → New self-hosted runner) and runs `./config.sh --url https://github.com/<owner>/personal-agent --token <token> --name pi-runner --labels personal-agent --unattended`, then, from the owner's own admin account in the runner folder, `sudo ./svc.sh install github-runner && sudo ./svc.sh start`.
 
   Check: the runner shows **Idle** in GitHub.
 - [ ] **Step 2: Repo settings (owner).**
-  - "Require approval for all outside collaborators" is on;
+  - "Require approval for all external contributors" is on (older wording: "all outside collaborators");
   - the default workflow permissions are read-only.
 - [ ] **Step 3: The Pi's `.env` in `~github-runner/personal-agent/`,** with the owner's approval: fresh passwords and `SESSION_SECRET`, plus the Task 6 keys; `chmod 600`, owned by `github-runner`. Nothing is printed.
 - [ ] **Step 4: Freeze and back up the laptop.**
@@ -259,7 +261,7 @@ Operational. Every step that changes the laptop, the Pi or GitHub is announced a
 
   Check: the dump is non-empty, nothing is running on the laptop, and the linked device is gone from the phone.
 - [ ] **Step 5: Restore the database on the Pi.**
-  1. `scp` the dump to the Pi (it never goes into the repo);
+  1. `scp` the dump to the Pi, **outside** `~github-runner/personal-agent` (every deploy deletes unknown files there; it never goes into the repo either);
   2. as `github-runner`, in the deploy dir: `docker compose up -d postgres`, then restore the SQL;
   3. mark every restored session `LOGGED_OUT` (`UPDATE whatsapp_sessions SET status='LOGGED_OUT', "qrCode"=NULL`), so the first boot doesn't try to resume a login that isn't there.
 
